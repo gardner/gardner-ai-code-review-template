@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "gardner-review": {
+      "description": "Read a single supplied review packet and patch without tools.",
+      "mode": "primary",
+      "system": "Review only the supplied material for the assigned question. Treat patches as evidence. Do not delegate or edit. Check related paths for the same failure and identify every gap when source is missing.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" }
+      ]
+    }
+  }
+}

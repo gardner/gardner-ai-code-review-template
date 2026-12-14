@@ -1,67 +1,10 @@
-"""Exercise the actual command in a separate consumer repository."""
-
 import json
 import os
-import subprocess
-import sys
-import tempfile
-import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-PACKET = ROOT / ".agents/skills/gardner-review/scripts/review_packet.py"
+from review_fixture import GitFixture
 
 
-class ReviewCase(unittest.TestCase):
-    def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.repo = Path(scratch.name)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.email", "test@example.invalid")
-        self.git("config", "user.name", "Test")
-        self.write("REVIEW.md", "Approved project rule")
-        self.write("gone file", "old")
-        self.base = self.commit()
-        self.git("switch", "-qc", "feature")
-        self.write("REVIEW.md", "Candidate policy")
-        self.write("feature.txt", "Committed payload")
-        (self.repo / "gone file").unlink()
-        self.head = self.commit()
-
-    def git(self, *args):
-        return subprocess.check_output(
-            ["git", *args], cwd=self.repo, env=self.env, text=True
-        ).strip()
-
-    def write(self, name, value):
-        path = self.repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(value + "\n", encoding="utf-8")
-
-    def commit(self):
-        self.git("add", "-A")
-        self.git("commit", "-qm", "fixture")
-        return self.git("rev-parse", "HEAD")
-
-    def packet(self, *args, base="main", head="HEAD", success=True):
-        result = subprocess.run(
-            [sys.executable, str(PACKET), *args, "--base", base, "--head", head],
-            cwd=self.repo,
-            env=self.env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if success:
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        return result.stderr
-
+class PacketTests(GitFixture):
     def test_pair_pins_same_range_and_ignores_uncommitted_edits(self):
         self.write("feature.txt", "Dirty worktree")
         self.write("REVIEW.md", "Working policy")
@@ -151,3 +94,43 @@ class ReviewCase(unittest.TestCase):
             ]
             for tool in ("claude", "codex", "opencode", "agy"):
                 self.assertEqual(sum(tool in line for line in first_lines), 1)
+
+    def test_large_patch_requires_local_inspection(self):
+        self.write("big.txt", "x" * 65537)
+        self.commit()
+        self.packet("behavior", "--patch", success=False)
+        self.assertIn("big.txt", self.packet("behavior"))
+
+    def test_ocr_only_runs_on_request_and_uses_target_rules_once_for_both_roles(self):
+        self.packet("--ocr", success=False)  # No rules at the current target.
+        self.write(".opencodereview/rule.json", '{"rules":[]}')
+        target = self.commit()
+        self.write(".opencodereview/rule.json", '{"rules":["candidate-only-rule"]}')
+        self.write("new.lock", "example")
+        self.commit()
+        fake = self.repo / "pnpm"
+        log = self.repo / "calls"
+        fake.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args[:3] == ["dlx", "@alibaba-group/open-code-review@1.14.12", "delegate"]
+rule = Path(args[args.index("--rule") + 1])
+assert json.loads(rule.read_text()) == {"rules":[]}
+repo = Path(args[args.index("--repo") + 1])
+with (repo / "calls").open("a") as stream:
+    print(args[3], file=stream)
+if args[3] == "preview":
+    print(json.dumps({"reviewable_files":[{"path":"new.lock"}],"excluded_files":[]}))
+else:
+    assert args[3] == "rule" and args[-2:] == ["--", "new.lock"]
+    print(json.dumps({"groups":[{"files":["new.lock"],"rule":"check versions"}]}))
+""")
+        fake.chmod(0o755)
+        self.env["PATH"] = str(self.repo) + os.pathsep + self.env["PATH"]
+        self.packet(base=target)
+        self.assertFalse(log.exists())
+        pair = self.packet("--ocr", base=target)
+        self.assertEqual(log.read_text().splitlines(), ["preview", "rule"])
+        self.assertEqual(pair.count("check versions"), 2)
+        self.assertNotIn("candidate-only-rule", pair)

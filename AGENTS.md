@@ -36,6 +36,6 @@ revision on the default branch before moving on.
 
 ## Review tooling
 
-Run `python3 -m unittest discover -s tests/gardner_review` after changing the
-review tooling. Add project-specific checks here when adopting the template.
+If `tests/gardner_review` is present, run
+`python3 -m unittest discover -s tests/gardner_review` after changing the tooling. Add project-specific checks here when adopting the template.
 Do not run model jobs from hooks, CI or other reviewers.
