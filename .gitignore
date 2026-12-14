@@ -1,0 +1,12 @@
+# Local credentials and model output
+.env
+.env.*
+!.env.example
+.review-local/
+
+# Python tooling
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/

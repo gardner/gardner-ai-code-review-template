@@ -1,0 +1,25 @@
+{
+  "include": [
+    "tests/**", "**/*.test.*", "**/*.spec.*", "docs/**", "*.md",
+    "*.lock", "package-lock.json", "pnpm-lock.yaml", ".github/workflows/**",
+    ".forgejo/workflows/**", ".agents/skills/**", ".opencodereview/rule.json"
+  ],
+  "rules": [
+    {
+      "path": "tests/**",
+      "rule": "Identify a faulty implementation this assertion would catch. Check failure controls and distinguish skips from exercised paths."
+    },
+    {
+      "path": "docs/**",
+      "rule": "Trace documented commands and defaults to the implementation. Flag claims unsupported by the change."
+    },
+    {
+      "path": "scripts/**",
+      "rule": "Check exit status, partial failure, cleanup and reruns from a clean checkout."
+    },
+    {
+      "path": "**/*",
+      "rule": "Check the assigned question against the contract. Trace unchanged callers and alternative implementations sharing the same assumption."
+    }
+  ]
+}

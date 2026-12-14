@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gardner Code Review"
+  short_description: "Prepare independent reviews and verify related defects"
+  default_prompt: "Use $gardner-review to prepare two independent reviews of this change and investigate related defects."
