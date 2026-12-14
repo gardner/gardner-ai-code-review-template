@@ -134,3 +134,50 @@ else:
         self.assertEqual(log.read_text().splitlines(), ["preview", "rule"])
         self.assertEqual(pair.count("check versions"), 2)
         self.assertNotIn("candidate-only-rule", pair)
+
+    def test_pair_can_be_assigned_to_any_clients_without_changing_the_range(self):
+        expected = self.packet()
+        for clients in ("copilot-cli,cursor-agent", "codex,claude", "local-a,local-b"):
+            first, second = clients.split(",")
+            output = self.packet("--reviewers", clients)
+            self.assertEqual(
+                output,
+                expected.replace(
+                    "for claude (behavior)", f"for {first} (behavior)"
+                ).replace("for codex (failures)", f"for {second} (failures)"),
+            )
+
+    def test_single_client_gets_two_independent_questions(self):
+        for client in ("codex", "claude", "copilot-cli", "cursor-agent"):
+            output = self.packet("--reviewers", client)
+            self.assertIn(f"for {client} (behavior)", output)
+            self.assertIn(f"for {client} (failures)", output)
+            self.assertEqual(output.count("Assignment for "), 2)
+
+    def test_roster_rotates_every_role_and_can_be_overridden(self):
+        clients = ["codex", "claude", "copilot-cli", "cursor-agent"]
+        self.env["GARDNER_REVIEWERS"] = ", ".join(clients)
+        for index, role in enumerate(("behavior", "failures", "probe", "repair")):
+            args = [role, "--round", "1", "--question", "Check export"]
+            if role == "repair":
+                args.extend(["--since", self.base])
+            output = self.packet(*args)
+            self.assertTrue(
+                output.startswith(f"Assignment for {clients[(index + 1) % 4]} ({role})")
+            )
+        override = self.packet("--reviewers", "opencode,agy")
+        self.assertIn("for opencode (behavior)", override)
+        self.assertIn("for agy (failures)", override)
+
+    def test_reviewer_labels_are_names_only(self):
+        for invalid in (
+            "",
+            " ",
+            ",codex",
+            "claude,,codex",
+            "claude,CLAUDE",
+            "copilot --help",
+            "one\ntwo",
+            "../bin/tool",
+        ):
+            self.packet("--reviewers", invalid, success=False)
