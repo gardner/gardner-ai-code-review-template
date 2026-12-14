@@ -1,7 +1,9 @@
 """Preview or copy Gardner review files into an existing repository."""
 
 import argparse
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +59,21 @@ def plan(root, files):
     return pending
 
 
+def install(root, pending):
+    # A short write must never look like a user-maintained policy on retry.
+    # Publish only complete files. link() also refuses a newly occupied path.
+    with tempfile.TemporaryDirectory(dir=root, prefix=".gardner-adopt-") as stage:
+        ready = []
+        for index, (dest, data) in enumerate(pending):
+            source = Path(stage) / str(index)
+            if source.write_bytes(data) != len(data):
+                raise OSError(f"Short write preparing {dest}")
+            ready.append((source, dest))
+        for source, dest in ready:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.link(source, dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -83,11 +100,8 @@ def main():
         if Path(top.rstrip("\n")).resolve() != root:
             raise ValueError("Specify the repository root")
         pending = plan(root, files)
-        if args.apply:
-            for dest, data in pending:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with dest.open("xb") as stream:
-                    stream.write(data)
+        if args.apply and pending:
+            install(root, pending)
         mode = "Created" if args.apply else "Preview only. Use --apply to create"
         print(f"{mode} {len(pending)} new files")
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

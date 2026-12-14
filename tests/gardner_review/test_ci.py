@@ -11,7 +11,12 @@ class Workflow(GitFixture):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts/review_ci.py")],
             cwd=self.repo,
-            env={**self.env, "EXPECTED_SHA": head, "BASE_SHA": base, "EVENT": event},
+            env={
+                **self.env,
+                "EXPECTED_SHA": head,
+                "BASE_SHA": base,
+                **({"EVENT": event} if event else {}),
+            },
             text=True,
             capture_output=True,
             check=False,
@@ -38,3 +43,9 @@ class Workflow(GitFixture):
         self.write("spaces", "trailing  ")
         result = self.ci(self.commit(), self.base)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_missing_event_is_an_explicit_failure(self):
+        result = self.ci(self.head, event="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsupported event", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)

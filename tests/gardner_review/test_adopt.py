@@ -1,5 +1,6 @@
 """An adoption should be a reviewable local change, even on the second run."""
 
+import resource
 import subprocess
 import sys
 import tempfile
@@ -68,3 +69,22 @@ class Adoption(unittest.TestCase):
         (self.root / ".agents").symlink_to(self.root.parent, target_is_directory=True)
         self.adopt("--apply", success=False)
         self.assertFalse((self.root.parent / "skills").exists())
+
+    def test_short_write_leaves_no_partial_policy_and_retry_recovers(self):
+        self.adopt("--apply")
+
+        def limit_file_size():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (32, 32))
+
+        interrupted = subprocess.run(
+            [sys.executable, str(SCRIPT), str(self.root), "--policies", "--apply"],
+            preexec_fn=limit_file_size,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(interrupted.returncode, 0)
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.adopt("--policies", "--apply")
+        self.assertEqual(
+            (self.root / "AGENTS.md").read_bytes(), (ROOT / "AGENTS.md").read_bytes()
+        )

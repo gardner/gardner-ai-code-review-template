@@ -48,7 +48,10 @@ python3 scripts/adopt.py ../my-project --policies --ci github --apply
 Use `--ci forgejo` for Forgejo. The installer creates missing files only.
 It reports existing policies for manual comparison and stops before copying if
 a tool or workflow differs. It never stages files, installs hooks or changes
-remote settings. Review and commit the resulting changes in your project.
+remote settings. It stages complete files in a temporary directory and
+uses filesystem hard links to create each destination without overwriting it.
+If interrupted, inspect the changes and rerun the same command. Review and
+commit the resulting changes in your project.
 
 In [Codex](https://learn.chatgpt.com/docs/build-skills), invoke
 `$gardner-review`. Other clients can read the same skill or use the printed

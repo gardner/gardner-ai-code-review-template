@@ -19,7 +19,7 @@ def main():
     if actual != head:
         sys.exit("Checkout does not match the event head")
     print(f"Checked out {head}", flush=True)
-    event = os.environ["EVENT"]
+    event = os.environ.get("EVENT")
     if event in {"push", "workflow_dispatch"}:
         return
     if event != "pull_request":
