@@ -47,8 +47,9 @@ Use `--meter` when requested. The exact marker
 `<!-- gardner-review: require-meter -->` in the trusted target's REVIEW.md
 also requires it. Without either, reviewer selection works offline.
 The [quota helper](../scripts/review_quotas.py) reads a trusted host and port
-from `~/.config/quota-review/meter` or uses `127.0.0.1:8765`. It sends an HTTP
-GET to `/api/rank?by=pace&min_left=10` without any project data. Never put the
+from `~/.config/quota-review/meter` or uses `127.0.0.1:8765`. It requires a
+Meter server exposing `/api/rank` and sends an HTTP GET to
+`/api/rank?by=pace&min_left=10` without any project data. Never put the
 address in Git.
 
 Meter requires **at least 10% left in every applicable window** and ranks

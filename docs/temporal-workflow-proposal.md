@@ -123,7 +123,7 @@ project defines success and the writer cannot change its own instructions.
 Reuse [manual review](manual-review.md) and the existing
 [quota rules](../.agents/skills/gardner-review/references/coordination.md).
 Rotate eligible clients between issues. With Meter enabled, wait if fewer
-than two distinct clients qualify. Every applicable window needs a current
+than two eligible clients from different model families qualify. Every applicable window needs a current
 reading of at least 10% remaining. Keep personal plans interactive.
 
 1. **Before launch**, record the assignment ID, issue, attempt, question,

@@ -80,10 +80,10 @@ def main():
                 path = folder / "packet.txt"
                 path.write_bytes(packet)
                 path.chmod(0o400)
+            print(root, flush=True)
         except BaseException:
             shutil.rmtree(root)
             raise
-        print(root)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

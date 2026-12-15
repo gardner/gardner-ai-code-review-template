@@ -336,6 +336,16 @@ class Meter(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Meter"):
                     quotas.available()
 
+    def test_unmapped_or_unusual_model_rows_do_not_disable_healthy_reviewers(self):
+        self.snapshot["ranked"] = [
+            entry("ollama-qwen", "other", "ollama", "qwen3:30b", 95.0),
+            entry("local-1m", "other", "local", "opus[1m]", 95.0),
+            entry("claude-1m", "claude", "claude", "opus[1m]", 95.0),
+            self.ranked[2],  # codex
+            self.ranked[3],  # claude-fable
+        ]
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex", "claude"))
+
     def test_slow_body_stops_at_the_overall_deadline(self):
         body = Mock()
         body.isclosed.return_value = False
@@ -359,6 +369,97 @@ class Meter(unittest.TestCase):
             self.assertEqual(quotas._read_bounded(body, deadline=2, sock=sock), b"{}")
         sock.settimeout.assert_called_once()
 
+    def test_deadline_socket_caps_incremental_headers_chunks_and_trailers(self):
+        class FakeSocket:
+            def __init__(self, chunks, step_clock):
+                self.chunks = list(chunks)
+                self.step_clock = step_clock
+                self.timeouts = []
+
+            def fileno(self):
+                return 3
+
+            def settimeout(self, value):
+                self.timeouts.append(value)
+
+            def recv_into(self, buffer, nbytes=0, flags=0):
+                self.step_clock()
+                if not self.chunks:
+                    return 0
+                data = self.chunks.pop(0)
+                limit = len(buffer) if not nbytes else min(nbytes, len(buffer))
+                take = data[:limit]
+                if len(data) > limit:
+                    self.chunks.insert(0, data[limit:])
+                buffer[: len(take)] = take
+                return len(take)
+
+            def close(self):
+                pass
+
+        cases = {
+            "headers": [b"HTTP/1.1 200 OK\r\n", b"X-A: 1\r\n", b"X-B: 2\r\n", b"\r\n"],
+            "chunks": [
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                b"2\r\n",
+                b"{}\r\n",
+                b"0\r\n\r\n",
+            ],
+            "trailers": [
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n",
+                b"X-T1: 1\r\n",
+                b"X-T2: 2\r\n",
+                b"\r\n",
+            ],
+        }
+        for name, chunks in cases.items():
+            with self.subTest(case=name):
+                clock_val = [0.0]
+
+                def advance():
+                    clock_val[0] += 0.9
+
+                raw = FakeSocket(chunks, advance)
+                with patch.object(quotas, "time") as clock:
+                    clock.monotonic.side_effect = lambda: clock_val[0]
+                    ds = quotas._DeadlineSocket(raw, deadline=2.0)
+                    response = HTTPResponse(ds)
+                    with self.assertRaises(TimeoutError):
+                        response.begin()
+                        quotas._read_bounded(response, deadline=2.0, sock=ds)
+                    response.close()
+                self.assertGreaterEqual(len(raw.timeouts), 2)
+                self.assertLess(raw.timeouts[-1], raw.timeouts[0])
+
+        # Fast control completes cleanly within the deadline, including HTTP/1.0
+        # where the connection closes the socket wrapper right after headers.
+        fast_clock = [0.0]
+        closed = []
+
+        class ClosingSocket(FakeSocket):
+            def close(self):
+                closed.append(True)
+
+            def recv_into(self, buffer, nbytes=0, flags=0):
+                if closed:
+                    raise OSError(9, "Bad file descriptor")
+                return super().recv_into(buffer, nbytes, flags)
+
+        raw_fast = ClosingSocket(
+            [b"HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\n", b"{}", b"  "],
+            lambda: fast_clock.__setitem__(0, fast_clock[0] + 0.1),
+        )
+        with patch.object(quotas, "time") as clock:
+            clock.monotonic.side_effect = lambda: fast_clock[0]
+            ds = quotas._DeadlineSocket(raw_fast, deadline=2.0)
+            response = HTTPResponse(ds)
+            response.begin()
+            ds.close()
+            self.assertEqual(closed, [])
+            self.assertEqual(quotas._read_bounded(response, deadline=2.0, sock=ds), b"{}  ")
+            response.close()
+            self.assertEqual(closed, [True])
+
     def test_invalid_meter_addresses_and_pending_entries(self):
         for host in (
             "",
@@ -373,8 +474,8 @@ class Meter(unittest.TestCase):
         ):
             with self.subTest(host=host), self.assertRaises(ValueError):
                 quotas.parse_address(host)
-        for pending in ([None], [123], [""], [{"provider": "codex"}]):
-            with self.assertRaises(ValueError):
+        for pending in ([None], [123], [""], ["codex "], [" codex"], [{"provider": "codex"}]):
+            with self.subTest(pending=pending), self.assertRaises(ValueError):
                 quotas.eligible({**self.snapshot, "pending": pending}, NOW)
 
     def test_retry_timeout_preserves_only_completed_sources(self):

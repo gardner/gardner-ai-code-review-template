@@ -108,3 +108,31 @@ class PlanPacket(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(result.stdout)
         self.assertCountEqual(self.root.iterdir(), [self.path, self.problem])
+
+    def test_closed_stdout_cleans_up_private_temp_directory(self):
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        try:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT),
+                    "--decision",
+                    "Proceed with the trial?",
+                    "--problem",
+                    str(self.problem),
+                    "--",
+                    str(self.path),
+                ],
+                cwd=self.root,
+                stdout=write_fd,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, "TMPDIR": str(self.root), "PATH": ""},
+                check=False,
+            )
+        finally:
+            os.close(write_fd)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertCountEqual(self.root.iterdir(), [self.path, self.problem])

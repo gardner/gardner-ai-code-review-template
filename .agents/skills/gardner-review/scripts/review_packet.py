@@ -1,6 +1,7 @@
 """Print manual review assignments from Git. The optional OCR pass selects rules only."""
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -10,7 +11,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import review_quotas
+try:
+    import review_quotas
+except ModuleNotFoundError:
+    _spec = importlib.util.spec_from_file_location(
+        "review_quotas", Path(__file__).resolve().with_name("review_quotas.py")
+    )
+    if _spec is None or _spec.loader is None:
+        raise
+    review_quotas = importlib.util.module_from_spec(_spec)
+    sys.modules["review_quotas"] = review_quotas
+    _spec.loader.exec_module(review_quotas)
 
 DEFAULT_REVIEWERS = "claude,codex,agy-claude,agy,opencode"
 MODEL_FAMILIES = {

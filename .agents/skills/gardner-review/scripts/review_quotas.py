@@ -1,6 +1,7 @@
 """Read Meter's ranked quotas. No provider calls, repository data or model credentials."""
 
 import argparse
+import io
 import json
 import math
 import re
@@ -8,6 +9,8 @@ import sys
 import time
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPResponse
+
+_HTTPConnection = HTTPConnection
 from pathlib import Path
 from socket import socket
 from typing import NamedTuple, TypeGuard
@@ -23,7 +26,7 @@ RANK_BY = "pace"
 RANK_MODES = ("pace", "quota", "tier")
 REVIEWERS = ("claude", "codex", "agy-claude", "agy", "opencode")
 WATCHED_PROVIDERS = frozenset({"claude", "codex", "alibaba", "agy", "zai"})
-SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]*")
 
 
 class Recommendation(NamedTuple):
@@ -77,6 +80,80 @@ def _limit_wait(sock: socket | None, deadline: float) -> None:
         sock.settimeout(remaining)
 
 
+class _DeadlineRawIO(io.RawIOBase):
+    def __init__(self, owner: "_DeadlineSocket", deadline: float) -> None:
+        self._owner = owner
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: bytearray | memoryview) -> int:
+        return self._owner.recv_into(buffer)
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                super().close()
+            finally:
+                self._owner._release_ref()
+
+
+class _DeadlineSocket:
+    """Enforce one absolute deadline across HTTP status, header, chunk and trailer I/O."""
+
+    def __init__(self, sock: object, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+        self._refs = 0
+        self._closed = False
+
+    def _limit(self) -> None:
+        _limit_wait(self._sock, self._deadline)  # type: ignore[arg-type]
+
+    def sendall(self, data: bytes | bytearray | memoryview, flags: int = 0) -> None:
+        self._limit()
+        self._sock.sendall(data, flags)  # type: ignore[attr-defined]
+
+    def send(self, data: bytes | bytearray | memoryview, flags: int = 0) -> int:
+        self._limit()
+        return self._sock.send(data, flags)  # type: ignore[attr-defined]
+
+    def recv(self, bufsize: int, flags: int = 0) -> bytes:
+        self._limit()
+        return self._sock.recv(bufsize, flags)  # type: ignore[attr-defined]
+
+    def recv_into(self, buffer: bytearray | memoryview, nbytes: int = 0, flags: int = 0) -> int:
+        self._limit()
+        return self._sock.recv_into(buffer, nbytes, flags)  # type: ignore[attr-defined]
+
+    def makefile(self, mode: str = "r", buffering: int | None = None) -> io.BufferedReader:
+        if "r" not in mode or "w" in mode:
+            raise ValueError("Unsupported socket makefile mode")
+        self._refs += 1
+        return io.BufferedReader(_DeadlineRawIO(self, self._deadline))
+
+    def _release_ref(self) -> None:
+        self._refs -= 1
+        if self._closed and self._refs <= 0:
+            self._sock.close()  # type: ignore[attr-defined]
+
+    def fileno(self) -> int:
+        return self._sock.fileno()  # type: ignore[attr-defined]
+
+    def settimeout(self, value: float | None) -> None:
+        self._sock.settimeout(value)  # type: ignore[attr-defined]
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            if self._refs <= 0:
+                self._sock.close()  # type: ignore[attr-defined]
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._sock, name)
+
+
 def _read_bounded(response: HTTPResponse, *, deadline: float, sock: socket | None) -> bytes:
     """Check the remaining time before each read, including streaming responses."""
     data = bytearray()
@@ -113,7 +190,17 @@ def fetch(
             raise TimeoutError("Meter request timed out")
         effective_timeout = min(timeout, remaining)
     read_deadline = now + effective_timeout
-    with closing(HTTPConnection(address, timeout=effective_timeout)) as conn:
+    conn = HTTPConnection(address, timeout=effective_timeout)
+    if isinstance(conn, _HTTPConnection):
+        orig_connect = conn.connect
+
+        def _connect() -> None:
+            orig_connect()
+            if conn.sock is not None:
+                conn.sock = _DeadlineSocket(conn.sock, read_deadline)  # type: ignore[assignment]
+
+        conn.connect = _connect  # type: ignore[method-assign]
+    with closing(conn):
         conn.request("GET", f"/api/rank?by={by}&min_left={MIN_LEFT}")
         # HTTP/1.0 may detach this socket from the connection on getresponse().
         sock = conn.sock
@@ -133,12 +220,7 @@ def _pending_providers(snapshot: dict[str, object]) -> list[str]:
     pending = snapshot.get("pending")
     if not rows(pending):
         raise ValueError("Invalid Meter snapshot")
-    validated: list[str] = []
-    for item in pending:
-        if not isinstance(item, str) or not item.strip():
-            raise ValueError("Invalid Meter snapshot")
-        validated.append(item)
-    return validated
+    return [_safe_token(item) for item in pending]
 
 
 def _safe_token(value: object) -> str:
@@ -213,12 +295,24 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
     for item in items:
         if not record(item):
             raise ValueError("Invalid Meter snapshot")
-        cli = _safe_token(item.get("cli"))
-        provider = _safe_token(item.get("provider"))
-        model = _safe_token(item.get("model"))
+        raw_cli = item.get("cli")
+        raw_provider = item.get("provider")
+        raw_model = item.get("model")
+        if any(
+            not isinstance(v, str)
+            or not v
+            or any(ch.isspace() or ord(ch) < 32 for ch in v)
+            for v in (raw_cli, raw_provider, raw_model)
+        ):
+            raise ValueError("Invalid Meter snapshot")
+        assert isinstance(raw_cli, str) and isinstance(raw_provider, str) and isinstance(raw_model, str)
         pool = item.get("pool")
         if pool is not None and (
-            not isinstance(pool, str) or not pool.strip() or "\n" in pool or "\r" in pool
+            not isinstance(pool, str)
+            or not pool.strip()
+            or pool != pool.strip()
+            or "\n" in pool
+            or "\r" in pool
         ):
             raise ValueError("Invalid Meter snapshot")
         left = _valid_percent(item.get("left"))
@@ -240,18 +334,21 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
             min_left = min(min_left, w_left)
             if w_left < MIN_LEFT or (w_reset is not None and w_reset <= now):
                 windows_ok = False
+        reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
+        if reviewer is None:
+            continue
+        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
+            continue
         if (
             not windows_ok
-            or provider in pending
+            or raw_provider in pending
             or left < MIN_LEFT
             or (reset is not None and reset <= now)
+            or reviewer in seen
         ):
             continue
-        reviewer = _reviewer_for(cli, provider, model, pool)
-        if reviewer is None or reviewer in seen:
-            continue
         seen.add(reviewer)
-        picks.append(Recommendation(reviewer, cli, model, min_left, pace, reset))
+        picks.append(Recommendation(reviewer, raw_cli, raw_model, min_left, pace, reset))
     return tuple(picks)
 
 

@@ -225,3 +225,15 @@ else:
             "../bin/tool",
         ):
             self.packet("--reviewers", invalid, success=False)
+
+    def test_packet_helper_runs_in_isolated_python_mode(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(PACKET), "behavior", "--base", "main", "--head", "HEAD"],
+            cwd=self.repo,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Assignment for claude (behavior).", result.stdout)
