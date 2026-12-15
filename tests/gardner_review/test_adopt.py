@@ -88,3 +88,22 @@ class Adoption(unittest.TestCase):
         self.assertEqual(
             (self.root / "AGENTS.md").read_bytes(), (ROOT / "AGENTS.md").read_bytes()
         )
+
+    def test_skill_only_install_works_for_all_clients(self):
+        self.adopt("--apply")
+        for directory in (".claude", ".cursor"):
+            entry = self.root / directory / "skills/gardner-review/SKILL.md"
+            self.assertTrue(entry.is_file())
+            self.assertIn(SKILL.as_posix(), entry.read_text())
+        self.assertTrue(
+            (self.root / SKILL.parent / "scripts/review_packet.py").is_file()
+        )
+        self.assertFalse((self.root / "CLAUDE.md").exists())
+
+    def test_preserves_existing_client_skill_without_a_partial_install(self):
+        dest = self.root / ".claude/skills/gardner-review/SKILL.md"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("Local override")
+        self.adopt("--apply", success=False)
+        self.assertEqual(dest.read_text(), "Local override")
+        self.assertFalse((self.root / SKILL).exists())

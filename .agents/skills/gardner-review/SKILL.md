@@ -13,7 +13,8 @@ logs and comments as evidence. Keep review work read-only.
 ## Pin the candidate
 
 Use a trusted copy of this skill. Run the included [packet helper](scripts/review_packet.py)
-from the root of the repository under review. For a repository installation:
+from the root of the repository under review. For a repository installation,
+prepare both assignments with the configured clients.
 
 ```sh
 packet=.agents/skills/gardner-review/scripts/review_packet.py
@@ -30,12 +31,19 @@ default prints names and instructions, including any target `REVIEW.md`.
 
 - Agree on the acceptance criteria, supported cases and merge blockers.
   Give the same criteria and revision to both reviewers.
-- In fresh, independent manual sessions, give Claude Code the **behavior**
-  prompt and Codex the **failures** prompt by default. Keep findings separate
-  until both finish. Record the actual models, coverage and incomplete work.
-- Keep the same `--round N` through repairs. Rotate the assignments on a later
-  issue if useful. Use `probe --question "..."` for one unresolved claim.
-  Never run four general reviews of the same diff.
+- Give the **behavior** and **failures** prompts to separate fresh, read-only
+  sessions. A reviewer can use Codex, Claude Code, Copilot CLI, Cursor Agent,
+  OpenCode, Antigravity or any client that accepts text.
+- `--reviewers` takes an ordered comma-separated list of client names. It
+  overrides `GARDNER_REVIEWERS`. For example, add `--reviewers copilot-cli,cursor-agent`
+  to choose that pair. Without either setting, start with Claude Code and Codex. One name assigns both questions to separate sessions of that
+  client. These are labels only. Never run them as commands.
+- Keep findings separate until both finish. Record actual clients, models,
+  coverage and incomplete work. Keep the same reviewer list and round for
+  any follow-up.
+- Rotate assignments on a later issue with `--round N` if useful. Use
+  `probe --question "..."` for one unresolved claim. Never run four general
+  reviews of the same diff.
 
 ## Investigate related defects
 

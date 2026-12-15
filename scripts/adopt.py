@@ -9,12 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ".agents/skills/gardner-review"
 CORE = [
-    f"{SKILL}/{name}"
-    for name in (
-        "SKILL.md",
-        "agents/openai.yaml",
-        "scripts/review_packet.py",
-    )
+    f"{SKILL}/SKILL.md",
+    f"{SKILL}/agents/openai.yaml",
+    f"{SKILL}/scripts/review_packet.py",
+    ".claude/skills/gardner-review/SKILL.md",
+    ".cursor/skills/gardner-review/SKILL.md",
 ]
 POLICIES = [
     "AGENTS.md",

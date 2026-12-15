@@ -2,12 +2,14 @@
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-TOOLS = ("claude", "codex", "opencode", "agy")
+DEFAULT_REVIEWERS = "claude,codex,opencode,agy"
 TASKS = {
     "behavior": "Trace the acceptance criteria across callers and user-visible outcomes.",
     "failures": "Check error paths, interruption, cleanup, rollback, retries and concurrency.",
@@ -16,6 +18,20 @@ TASKS = {
 }
 OCR = "@alibaba-group/open-code-review@1.14.12"
 DIFF = ("diff", "--no-ext-diff", "--no-textconv", "--no-color")
+
+
+def reviewers(value):
+    """Labels for human handoff, never command lines or programs to invoke."""
+    names = [part.strip() for part in value.split(",")]
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) for name in names):
+        raise argparse.ArgumentTypeError(
+            "use comma-separated client names, e.g. copilot-cli,cursor-agent"
+        )
+    if len({name.casefold() for name in names}) != len(names):
+        raise argparse.ArgumentTypeError(
+            "list each client once, or use one name for both sessions"
+        )
+    return names
 
 
 def git(*args):
@@ -150,7 +166,9 @@ def prepare(args):
     roles = ("behavior", "failures") if args.role == "pair" else (args.role,)
     prompts = []
     for role in roles:
-        tool = TOOLS[(list(TASKS).index(role) + args.round) % len(TOOLS)]
+        tool = args.reviewers[
+            (list(TASKS).index(role) + args.round) % len(args.reviewers)
+        ]
         heading = f"Assignment for {tool} ({role}). {TASKS[role]}"
         prompts.append("\n".join([heading, *sections]))
     return "\n\n--- Start a separate, independent session below ---\n\n".join(prompts)
@@ -163,6 +181,13 @@ def main():
         "--base", default="origin/main", help="trusted target branch or commit"
     )
     parser.add_argument("--head", default="HEAD", help="committed candidate")
+    parser.add_argument(
+        "--reviewers",
+        type=reviewers,
+        default=os.environ.get("GARDNER_REVIEWERS", DEFAULT_REVIEWERS),
+        metavar="NAME[,NAME...]",
+        help=f"ordered client labels, overriding GARDNER_REVIEWERS (default: {DEFAULT_REVIEWERS}). No clients are launched.",
+    )
     parser.add_argument("--since", help="previous reviewed head for a repair")
     parser.add_argument(
         "--round", type=int, default=0, help="rotate reviewers per work item"

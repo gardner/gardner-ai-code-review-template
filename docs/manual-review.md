@@ -25,9 +25,10 @@ target. Uncommitted edits have no effect. If reviewing an unfamiliar branch,
 run a known-good copy of the helper by absolute path from the repository root.
 
 The output contains two separate prompts. Inspect each before sharing. Start
-a fresh Claude Code session for behavior and a fresh Codex session for failure
-paths. Supply each with its own prompt and the same context. Allow read-only
-inspection of the named revision. Keep findings separate until both return.
+fresh independent sessions in your selected clients. Supply each with its own
+prompt and the same context. Allow read-only inspection of the named revision.
+Keep findings separate until both return. A reviewer receiving an assignment
+can work directly from that prompt without installing the skill.
 
 Use `behavior` or `failures` instead of `pair` to print just one prompt.
 For a reviewer without Git access, add `--patch` to a single assignment.
@@ -35,19 +36,42 @@ It includes the whole textual diff, including paths excluded by OCR. The
 helper rejects patches over 64 KiB. Supply reviewed excerpts for larger
 changes and record any gaps. Binary changes require separate inspection.
 
-## Rotate the work
+## Choose clients and rotate the work
+
+Assign one name per client, separated by commas. These labels describe who
+receives the prompts. The helper never invokes a client. Use the same list
+and round for every pass on an issue. The default list remains
+`claude,codex,opencode,agy`.
+
+```sh
+# A portable rotation for this shell.
+export GARDNER_REVIEWERS=codex,claude,copilot-cli,cursor-agent
+python3 "$packet" pair --base "$target" --head "$candidate" --round 2
+
+# Override the list for one command. Two sessions of one client also work.
+python3 "$packet" pair --base "$target" --head "$candidate" --reviewers claude
+```
+
+With the exported list, each round moves the first assignment one place.
 
 | `--round` | Behavior | Failures | Probe | Repair |
 | --- | --- | --- | --- | --- |
-| 0 | Claude Code | Codex | OpenCode | agy |
-| 1 | Codex | OpenCode | agy | Claude Code |
-| 2 | OpenCode | agy | Claude Code | Codex |
-| 3 | agy | Claude Code | Codex | OpenCode |
+| 0 | Codex | Claude Code | Copilot CLI | Cursor Agent |
+| 1 | Claude Code | Copilot CLI | Cursor Agent | Codex |
+| 2 | Copilot CLI | Cursor Agent | Codex | Claude Code |
+| 3 | Cursor Agent | Codex | Claude Code | Copilot CLI |
 
-Round zero is the default. Advance once per issue for diversity and keep the
-same round for its repairs. Record the actual model since clients may share a
-model. Use a probe or repair only for an unresolved question. If a session
-fails, keep the other review and reassign only the missing question.
+Round zero is the default. The list wraps for any number of clients. A pair
+always prints just two prompts. Advance once per issue for diversity. Record
+the actual model since clients may share a model. Use a probe or repair only
+for an unresolved question. If a session fails, keep the other review and
+reassign only the missing question.
+
+For GitHub Copilot CLI, start `copilot`. The label `copilot-cli` identifies
+that client. Use `/skills reload` if you installed the skill during a session.
+For Cursor Agent, start `cursor-agent --mode ask` or `agent --mode ask`.
+If the client lacks skill discovery, paste the prepared assignment or refer it
+to `.agents/skills/gardner-review/SKILL.md` in the trusted checkout.
 
 For the default pair, start `claude` and `codex --sandbox read-only` separately.
 Restrict tools to the approved scope. For OpenCode or Antigravity (`agy`),

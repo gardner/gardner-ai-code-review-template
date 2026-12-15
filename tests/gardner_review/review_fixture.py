@@ -17,6 +17,7 @@ class GitFixture(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.repo = Path(scratch.name)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.pop("GARDNER_REVIEWERS", None)
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.invalid")
