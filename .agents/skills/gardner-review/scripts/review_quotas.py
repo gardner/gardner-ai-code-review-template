@@ -7,6 +7,7 @@ import time
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
+from socket import socket
 from typing import TypeGuard
 from urllib.parse import urlsplit
 
@@ -53,19 +54,30 @@ def parse_address(raw: str) -> str:
     return address
 
 
-def _read_bounded(response: HTTPResponse, *, deadline: float) -> bytes:
-    """Read an HTTP response body completely within MAX_BODY_BYTES and deadline."""
-    if deadline - time.monotonic() <= 0:
+def _limit_wait(sock: socket | None, deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         raise TimeoutError("Meter response read timed out")
-    raw = response.read(MAX_BODY_BYTES + 1)
+    if sock is not None and sock.fileno() != -1:
+        sock.settimeout(remaining)
+
+
+def _read_bounded(response: HTTPResponse, *, deadline: float, sock: socket | None) -> bytes:
+    """Check the remaining time before each read, including streaming responses."""
+    data = bytearray()
+    while not response.isclosed():
+        _limit_wait(sock, deadline)
+        chunk = response.read1(MAX_BODY_BYTES + 1 - len(data))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > MAX_BODY_BYTES:
+            raise ValueError("Meter response exceeds maximum size")
     if time.monotonic() > deadline:
         raise TimeoutError("Meter response read timed out")
-    if len(raw) > MAX_BODY_BYTES:
-        raise ValueError("Meter response exceeds maximum size")
-    remaining = getattr(response, "length", None)
-    if isinstance(remaining, int) and not isinstance(remaining, bool) and remaining > 0:
+    if response.length:
         raise ValueError("Incomplete Meter response")
-    return raw
+    return bytes(data)
 
 
 def fetch(timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None) -> dict[str, object]:
@@ -84,10 +96,14 @@ def fetch(timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None) -> d
     read_deadline = now + effective_timeout
     with closing(HTTPConnection(address, timeout=effective_timeout)) as conn:
         conn.request("GET", "/api/quotas")
+        # HTTP/1.0 may detach this socket from the connection on getresponse().
+        sock = conn.sock
+        _limit_wait(sock, read_deadline)
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("Unexpected Meter status")
-        raw_body = _read_bounded(response, deadline=read_deadline)
+        with closing(response):
+            raw_body = _read_bounded(response, deadline=read_deadline, sock=sock)
         data = json.loads(raw_body)
     if not record(data):
         raise ValueError("Invalid Meter data")

@@ -82,7 +82,9 @@ class Meter(unittest.TestCase):
             path.read_text.return_value = "meter.test:8765\n"
             response = conn.return_value.getresponse.return_value
             response.status = 200
-            response.read.return_value = b'{"pending":[],"sources":{}}'
+            response.isclosed.side_effect = [False, True]
+            response.length = 0
+            response.read1.return_value = b'{"pending":[],"sources":{}}'
             self.assertEqual(quotas.available(), ())
             conn.assert_called_once_with("meter.test:8765", timeout=2)
             conn.return_value.request.assert_called_once_with("GET", "/api/quotas")
@@ -113,6 +115,29 @@ class Meter(unittest.TestCase):
                 conn.return_value.getresponse.return_value = response
                 with self.assertRaisesRegex(ValueError, "Meter"):
                     quotas.available()
+
+    def test_slow_body_stops_at_the_overall_deadline(self):
+        body = Mock()
+        body.isclosed.return_value = False
+        body.read1.return_value = b" "
+        sock = Mock()
+        with patch.object(quotas, "time") as clock:
+            clock.monotonic.side_effect = [1, 1.75, 2.1]
+            with self.assertRaises(TimeoutError):
+                quotas._read_bounded(body, deadline=2, sock=sock)
+        self.assertEqual(body.read1.call_count, 2)
+        sock.settimeout.assert_called_with(0.25)
+
+    def test_connection_close_after_last_byte(self):
+        body = Mock()
+        body.length = 0
+        body.isclosed.side_effect = [False, True]
+        body.read1.return_value = b"{}"
+        sock = Mock()
+        with patch.object(quotas, "time") as clock:
+            clock.monotonic.return_value = 1
+            self.assertEqual(quotas._read_bounded(body, deadline=2, sock=sock), b"{}")
+        sock.settimeout.assert_called_once()
 
     def test_invalid_meter_addresses_and_pending_entries(self):
         for host in (
@@ -153,11 +178,13 @@ class Meter(unittest.TestCase):
             patch.object(quotas, "time") as clock,
         ):
             path.read_text.return_value = "[::1]:8765"
-            clock.monotonic.side_effect = [4.8, 4.85, 4.9]
+            clock.monotonic.side_effect = [4.8, 4.82, 4.85, 4.9]
             response = conn.return_value.getresponse.return_value
             response.status = 200
             response.length = 0
-            response.read.return_value = b'{"pending":[],"sources":{}}'
+            response.isclosed.side_effect = [False, True]
+            response.length = 0
+            response.read1.return_value = b'{"pending":[],"sources":{}}'
             quotas.fetch(deadline=5)
             self.assertAlmostEqual(conn.call_args.kwargs["timeout"], 0.2)
 
