@@ -19,7 +19,7 @@ verification or explicit abandonment by the user.
 
 Read [REVIEW.md](REVIEW.md), [SECURITY.md](SECURITY.md) and the
 [review guide](docs/manual-review.md). Follow the
-[gardner-review skill](.agents/skills/gardner-review/SKILL.md) for substantive
+shared `gardner-review` skill for substantive
 changes. Run focused project checks first. In two fresh manual sessions,
 give the selected reviewers separate questions on the same commits. Use
 the user's choice of clients and keep the findings independent. Skip model work

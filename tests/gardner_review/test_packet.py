@@ -1,10 +1,34 @@
 import json
 import os
+import subprocess
+import sys
 
-from review_fixture import GitFixture
+from review_fixture import ROOT, GitFixture
+
+PACKET = ROOT / ".agents/skills/gardner-review/scripts/review_packet.py"
 
 
-class PacketTests(GitFixture):
+class PacketFixture(GitFixture):
+    def packet(
+        self, *args: str, base: str = "main", head: str = "HEAD", success: bool = True
+    ) -> str:
+        result = subprocess.run(
+            [sys.executable, str(PACKET), *args, "--base", base, "--head", head],
+            cwd=self.repo,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        return result.stderr
+
+
+class PacketTests(PacketFixture):
     def test_pair_pins_same_range_and_ignores_uncommitted_edits(self):
         self.write("feature.txt", "Dirty worktree")
         self.write("REVIEW.md", "Working policy")
@@ -48,9 +72,7 @@ class PacketTests(GitFixture):
     def test_follow_up_excludes_old_diff_and_requires_an_ancestor_for_repair(self):
         self.write("next", "Fix retry")
         newer = self.commit()
-        packet = self.packet(
-            "repair", "--question", "Did retry work?", "--since", self.head
-        )
+        packet = self.packet("repair", "--question", "Did retry work?", "--since", self.head)
         self.assertIn("Approved project rule", packet)
         self.assertNotIn("Candidate policy", packet)
         self.assertIn("Did retry work?", packet)
@@ -80,7 +102,8 @@ class PacketTests(GitFixture):
         self.assertIn(json.dumps(strange), output)
 
     def test_one_of_each_reviewer_per_round(self):
-        for turn in range(4):
+        expected_roster = ("claude", "codex", "agy-claude", "agy", "opencode")
+        for turn in range(len(expected_roster)):
             first_lines = [
                 self.packet(
                     role,
@@ -92,8 +115,29 @@ class PacketTests(GitFixture):
                 ).splitlines()[0]
                 for role in ("behavior", "failures", "probe", "repair")
             ]
-            for tool in ("claude", "codex", "opencode", "agy"):
-                self.assertEqual(sum(tool in line for line in first_lines), 1)
+            assigned = [line.split("Assignment for ", 1)[1].split(" (", 1)[0] for line in first_lines]
+            self.assertEqual(len(set(assigned)), 4)
+            self.assertNotEqual(set(assigned[:2]), {"claude", "agy-claude"})
+            for tool in assigned:
+                self.assertIn(tool, expected_roster)
+
+    def test_offline_pair_prevents_same_model_family_and_allows_agy_with_agy_claude(self):
+        self.packet("--reviewers", "claude,agy-claude", success=False)
+        self.packet(
+            "failures", "--reviewers", "claude,agy-claude", "--paired-with", "claude", success=False
+        )
+        paired = self.packet("--reviewers", "claude,agy-claude,codex")
+        self.assertIn("for claude (behavior)", paired)
+        self.assertIn("for codex (failures)", paired)
+        rotated = self.packet("--reviewers", "claude,agy-claude,codex", "--round", "1")
+        self.assertIn("for agy-claude (behavior)", rotated)
+        self.assertIn("for codex (failures)", rotated)
+        agy_pair = self.packet("--reviewers", "agy,agy-claude")
+        self.assertIn("for agy (behavior)", agy_pair)
+        self.assertIn("for agy-claude (failures)", agy_pair)
+        single = self.packet("--reviewers", "agy-claude")
+        self.assertIn("for agy-claude (behavior)", single)
+        self.assertIn("for agy-claude (failures)", single)
 
     def test_large_patch_requires_local_inspection(self):
         self.write("big.txt", "x" * 65537)
@@ -142,9 +186,9 @@ else:
             output = self.packet("--reviewers", clients)
             self.assertEqual(
                 output,
-                expected.replace(
-                    "for claude (behavior)", f"for {first} (behavior)"
-                ).replace("for codex (failures)", f"for {second} (failures)"),
+                expected.replace("for claude (behavior)", f"for {first} (behavior)").replace(
+                    "for codex (failures)", f"for {second} (failures)"
+                ),
             )
 
     def test_single_client_gets_two_independent_questions(self):
@@ -181,3 +225,15 @@ else:
             "../bin/tool",
         ):
             self.packet("--reviewers", invalid, success=False)
+
+    def test_packet_helper_runs_in_isolated_python_mode(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(PACKET), "behavior", "--base", "main", "--head", "HEAD"],
+            cwd=self.repo,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Assignment for claude (behavior).", result.stdout)
