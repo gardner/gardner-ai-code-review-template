@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gardner Plan Review"
+  short_description: "Review plans with Carbon, Opus and Codex"
+  default_prompt: "Use $gardner-plan-review to gather independent plan reviews, reconcile the findings and suggest revisions."

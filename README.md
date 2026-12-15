@@ -1,8 +1,12 @@
 # Gardner AI Code Review
 
-This repository maintains one [gardner-review skill](.agents/skills/gardner-review/SKILL.md)
-for direct code review, independent manual assignments, mandatory related-defect
-investigation and repair verification. The same installation works across projects.
+This repository maintains two shared skills.
+
+- [gardner-review](.agents/skills/gardner-review/SKILL.md) covers direct code review,
+  independent manual assignments, mandatory related-defect investigation and repair verification.
+- [gardner-plan-review](.agents/skills/gardner-plan-review/SKILL.md) gathers independent
+  plan reviews and reconciles the findings before implementation.
+
 Keep each project's acceptance criteria, checks, data handling and CI in that project.
 
 ## Install once per workstation
@@ -16,10 +20,11 @@ existing skills.
 skillshare init --targets universal,claude --mode merge --no-copy --no-skill --no-git
 ```
 
-From the root of this repository, link just the skill.
+From the root of this repository, link each skill you want once.
 
 ```sh
 skillshare link "$PWD/.agents/skills/gardner-review" --name gardner-review --enable --global
+skillshare link "$PWD/.agents/skills/gardner-plan-review" --name gardner-plan-review --enable --global
 skillshare sync --global --dry-run
 skillshare sync --global
 ```
@@ -29,6 +34,18 @@ on a trusted revision. Review updates in Git and fast-forward the checkout
 to the approved revision. Use `skillshare sync --global` after adding a client
 or changing the link. No need to update every project's files. Without
 Skillshare, use the trusted skill folder directly.
+
+## Review a plan
+
+For example, ask `$gardner-plan-review Review docs/PROBLEM.md and plan.md with agy
+Carbon, Claude Opus and Codex. Reconcile their findings and incorporate the
+accepted changes into both drafts.` Use `/gardner-plan-review` in Claude Code.
+
+Every reviewer gets the same problem statement. If there is no separate
+document, the coordinator can draft it from the request or plan.
+Ask for feedback only to leave the documents unchanged. If you already have
+reviews, supply them to skip fresh calls. The [manual procedure](.agents/skills/gardner-plan-review/references/clients.md)
+keeps each reviewer on the same snapshot and checks for changes before editing.
 
 ## Review a change
 
