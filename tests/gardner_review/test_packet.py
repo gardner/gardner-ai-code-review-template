@@ -1,10 +1,34 @@
 import json
 import os
+import subprocess
+import sys
 
-from review_fixture import GitFixture
+from review_fixture import ROOT, GitFixture
+
+PACKET = ROOT / ".agents/skills/gardner-review/scripts/review_packet.py"
 
 
-class PacketTests(GitFixture):
+class PacketFixture(GitFixture):
+    def packet(
+        self, *args: str, base: str = "main", head: str = "HEAD", success: bool = True
+    ) -> str:
+        result = subprocess.run(
+            [sys.executable, str(PACKET), *args, "--base", base, "--head", head],
+            cwd=self.repo,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        return result.stderr
+
+
+class PacketTests(PacketFixture):
     def test_pair_pins_same_range_and_ignores_uncommitted_edits(self):
         self.write("feature.txt", "Dirty worktree")
         self.write("REVIEW.md", "Working policy")
@@ -48,9 +72,7 @@ class PacketTests(GitFixture):
     def test_follow_up_excludes_old_diff_and_requires_an_ancestor_for_repair(self):
         self.write("next", "Fix retry")
         newer = self.commit()
-        packet = self.packet(
-            "repair", "--question", "Did retry work?", "--since", self.head
-        )
+        packet = self.packet("repair", "--question", "Did retry work?", "--since", self.head)
         self.assertIn("Approved project rule", packet)
         self.assertNotIn("Candidate policy", packet)
         self.assertIn("Did retry work?", packet)
@@ -142,9 +164,9 @@ else:
             output = self.packet("--reviewers", clients)
             self.assertEqual(
                 output,
-                expected.replace(
-                    "for claude (behavior)", f"for {first} (behavior)"
-                ).replace("for codex (failures)", f"for {second} (failures)"),
+                expected.replace("for claude (behavior)", f"for {first} (behavior)").replace(
+                    "for codex (failures)", f"for {second} (failures)"
+                ),
             )
 
     def test_single_client_gets_two_independent_questions(self):

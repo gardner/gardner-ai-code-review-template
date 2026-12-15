@@ -1,0 +1,159 @@
+"""Check the shared packet helper with synthetic data and no network access."""
+
+import sys
+import unittest
+from unittest.mock import patch
+
+from review_fixture import ROOT
+from test_packet import PacketFixture
+
+SCRIPTS = ROOT / ".agents/skills/gardner-review/scripts"
+sys.path.insert(0, str(SCRIPTS))
+try:
+    import review_packet as packet
+    import review_quotas as quotas
+finally:
+    sys.path.pop(0)
+
+NOW = 10_000
+
+
+def window(name, left, reset=None):
+    return {"name": name, "left": left, "reset": reset}
+
+
+def source(*windows):
+    return {"at": NOW, "failed": False, "stale": False, "value": list(windows)}
+
+
+class Meter(unittest.TestCase):
+    def setUp(self):
+        self.sources = {
+            "claude": source(window("5-hour", 90), window("Weekly", 9.99)),
+            "codex": source(window("Weekly", 10, NOW + 1)),
+            "alibaba": source(window("Monthly", 11)),
+            "agy": source(window("Gemini · Weekly", 50), window("Claude + GPT · 5-hour", 0)),
+            "zai": source(window("Weekly", 0)),
+        }
+        self.snapshot = {"pending": [], "sources": self.sources}
+
+    def test_every_applicable_window_must_reach_ten_percent(self):
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex", "opencode", "agy"))
+        self.sources["alibaba"] = source(window("Monthly", 9), window("5-hour", 100))
+        self.sources["agy"] = source(window("Gemini · Weekly", 90), window("Gemini · 5-hour", 4))
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex",))
+
+    def test_configured_pool_only(self):
+        self.sources["agy"] = source(window("Claude + GPT · Weekly", 99))
+        self.sources["claude"] = source(window("Weekly", 81), window("Weekly · Fable", 0))
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("claude", "codex", "opencode"))
+        self.sources["claude"] = source(window("Weekly · Fable", 100))
+        self.assertNotIn("claude", quotas.eligible(self.snapshot, NOW))
+
+    def test_unconfirmed_readings_are_skipped(self):
+        self.snapshot["pending"] = ["alibaba"]
+        del self.sources["claude"]
+        for change in (
+            {"failed": True},
+            {"stale": True},
+            {"at": NOW - 900},
+            {"at": None},
+            {"at": NOW + 1},
+            {"value": []},
+            {"value": [window("Weekly", 80, NOW)]},
+            {"value": [window("Weekly", 90), None]},
+            *({"value": [window("Weekly", v)]} for v in (True, "90", 101, float("nan"))),
+        ):
+            with self.subTest(change=change):
+                self.sources["codex"] = source(window("Weekly", 90)) | change
+                self.assertEqual(quotas.eligible(self.snapshot, NOW), ("agy",))
+        self.sources["codex"] = {**source(window("Weekly", 80)), "at": True}
+        self.assertNotIn("codex", quotas.eligible(self.snapshot, 100))
+        self.sources["codex"] = {**source(window("Weekly", 80, True)), "at": 0}
+        self.assertNotIn("codex", quotas.eligible(self.snapshot, 0))
+
+    def test_get_only_and_no_repository_data(self):
+        with (
+            patch.object(quotas, "HTTPConnection") as conn,
+            patch.object(quotas, "METER_FILE") as path,
+        ):
+            path.read_text.return_value = "meter.test:8765\n"
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"pending":[],"sources":{}}'
+            self.assertEqual(quotas.available(), ())
+            conn.assert_called_once_with("meter.test:8765", timeout=2)
+            conn.return_value.request.assert_called_once_with("GET", "/api/quotas")
+            conn.return_value.close.assert_called_once()
+            response.status = 403
+            with self.assertRaisesRegex(ValueError, "Meter"):
+                quotas.available()
+            conn.reset_mock()
+            path.read_text.return_value = "   \n"
+            with self.assertRaisesRegex(ValueError, "Meter"):
+                quotas.available()
+            conn.assert_not_called()
+
+    def test_bounded_wait_during_refresh(self):
+        pending = {**self.snapshot, "pending": ["codex"]}
+        with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
+            clock.time.return_value = NOW
+            clock.monotonic.side_effect = [0, 1, 2, 3, 9]
+            fetch.side_effect = [pending, self.snapshot, pending]
+            self.assertEqual(quotas.available(), ("codex", "opencode", "agy"))
+            self.assertEqual(quotas.available(), ("opencode", "agy"))
+            clock.sleep.assert_called_once()
+
+    def test_failed_meter_or_delayed_codex_check(self):
+        with (
+            patch.object(quotas, "fetch", side_effect=TimeoutError),
+            self.assertRaisesRegex(ValueError, "Meter"),
+        ):
+            quotas.available()
+        with (
+            patch.object(sys, "argv", ["check", "codex"]),
+            patch.object(quotas, "available", side_effect=[("agy",), ("codex",)]),
+        ):
+            with self.assertRaises(SystemExit) as stopped:
+                quotas.main()
+            self.assertEqual(stopped.exception.code, 1)
+            quotas.main()
+
+
+class Routing(PacketFixture):
+    def test_one_snapshot_for_pair_and_explicit_roster(self):
+        self.env["HOME"] = str(self.repo)
+        with patch.object(quotas, "available", return_value=("codex", "agy")) as available:
+            selected = packet.assignments("pair", ["claude", "agy", "codex"], 0, None, True)
+            self.assertEqual(selected, [("behavior", "agy"), ("failures", "codex")])
+            available.assert_called_once_with()
+            for i in range(4):
+                result = packet.assignments("pair", ["codex", "agy"], i, None, True)
+                self.assertEqual({r for _, r in result}, {"codex", "agy"})
+            with self.assertRaises(ValueError):
+                packet.assignments("pair", ["claude", "codex"], 0, None, True)
+            with self.assertRaises(ValueError):
+                packet.assignments("probe", ["claude"], 0, None, True)
+            result = packet.assignments("failures", ["codex", "agy"], 0, "agy", True)
+            self.assertEqual(result, [("failures", "codex")])
+            with self.assertRaises(ValueError):
+                packet.assignments("failures", ["agy"], 0, "agy", True)
+            self.assertEqual(
+                packet.assignments("repair", ["agy"], 0, None, True), [("repair", "agy")]
+            )
+
+    def test_required_meter_cannot_fall_back_or_be_enabled_by_candidate(self):
+        self.env["HOME"] = str(self.repo)
+        self.write(".config/quota-review/meter", "")
+        self.write("REVIEW.md", "<!-- gardner-review: require-meter -->")
+        self.commit()
+        self.assertIn("Assignment for", self.packet())
+        self.assertIn("Meter", self.packet("--meter", success=False))
+        self.assertIn("Meter", self.require_meter())
+        self.packet("pair", "--paired-with", "claude", success=False)
+
+    def require_meter(self):
+        target = self.git("rev-parse", "HEAD")
+        self.write("next", "candidate")
+        self.commit()
+        return self.packet(base=target, success=False)

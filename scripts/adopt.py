@@ -7,14 +7,6 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ".agents/skills/gardner-review"
-CORE = [
-    f"{SKILL}/SKILL.md",
-    f"{SKILL}/agents/openai.yaml",
-    f"{SKILL}/scripts/review_packet.py",
-    ".claude/skills/gardner-review/SKILL.md",
-    ".cursor/skills/gardner-review/SKILL.md",
-]
 POLICIES = [
     "AGENTS.md",
     "REVIEW.md",
@@ -26,7 +18,6 @@ CHECKS = [
     "scripts/review_ci.py",
     "tests/gardner_review/review_fixture.py",
     "tests/gardner_review/test_ci.py",
-    "tests/gardner_review/test_packet.py",
 ]
 
 
@@ -52,9 +43,7 @@ def plan(root, files):
         else:
             conflicts.append(name)
     if conflicts:
-        raise ValueError(
-            "Local files differ. Review before updating: " + ", ".join(conflicts)
-        )
+        raise ValueError("Local files differ. Review before updating: " + ", ".join(conflicts))
     return pending
 
 
@@ -75,29 +64,33 @@ def install(root, pending):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "repository", type=Path, help="root of an existing Git checkout"
-    )
+    parser.add_argument("repository", type=Path, help="root of an existing Git checkout")
     parser.add_argument("--apply", action="store_true", help="create missing files")
     parser.add_argument(
-        "--policies", action="store_true", help="add missing policy and rule files"
+        "--policies",
+        action="store_true",
+        help="accepted for compatibility, policies are included by default",
     )
     parser.add_argument(
         "--ci", choices=["github", "forgejo"], help="include one workflow and its tests"
     )
     args = parser.parse_args()
     root = args.repository.resolve()
-    files = list(CORE)
-    if args.policies:
-        files.extend(POLICIES)
+    files = list(POLICIES)
     if args.ci:
         files.extend([f".{args.ci}/workflows/gardner-review.yml", *CHECKS])
     try:
-        top = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"], cwd=root, text=True
-        )
+        top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True)
         if Path(top.rstrip("\n")).resolve() != root:
             raise ValueError("Specify the repository root")
+        for local in (
+            ".agents/skills/gardner-review",
+            ".claude/skills/gardner-review",
+            ".cursor/skills/gardner-review",
+            "scripts/review_packet.py",
+        ):
+            if (root / local).exists():
+                print("Existing local review tool left in place:", local)
         pending = plan(root, files)
         if args.apply and pending:
             install(root, pending)
