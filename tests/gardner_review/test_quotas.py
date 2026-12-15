@@ -1,8 +1,10 @@
 """Check the shared packet helper with synthetic data and no network access."""
 
+import io
 import sys
 import unittest
-from unittest.mock import patch
+from http.client import HTTPResponse
+from unittest.mock import Mock, patch
 
 from review_fixture import ROOT
 from test_packet import PacketFixture
@@ -94,6 +96,71 @@ class Meter(unittest.TestCase):
                 quotas.available()
             conn.assert_not_called()
 
+    def test_meter_rejects_oversized_and_incomplete_responses(self):
+        body = b'{"pending":[],"sources":{}}'
+        padded = body.ljust(65536) + b"!"
+        with (
+            patch.object(quotas, "HTTPConnection") as conn,
+            patch.object(quotas, "METER_FILE") as path,
+        ):
+            path.read_text.return_value = "meter.test:8765"
+            for size, data in ((len(body) + 1, body), (len(padded), padded)):
+                socket = Mock()
+                header = f"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n"
+                socket.makefile.return_value = io.BytesIO(header.encode() + data)
+                response = HTTPResponse(socket)
+                response.begin()
+                conn.return_value.getresponse.return_value = response
+                with self.assertRaisesRegex(ValueError, "Meter"):
+                    quotas.available()
+
+    def test_invalid_meter_addresses_and_pending_entries(self):
+        for host in (
+            "",
+            "meter",
+            "user@host:44",
+            "host:abc",
+            "host:0",
+            "host:65536",
+            "http://host:80",
+            "host:80/path",
+            "meter :80",
+        ):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                quotas.parse_address(host)
+        for pending in ([None], [123], [""], [{"provider": "codex"}]):
+            with self.assertRaises(ValueError):
+                quotas.eligible({**self.snapshot, "pending": pending}, NOW)
+
+    def test_sonnet_limit_blocks_the_shared_client(self):
+        self.sources["claude"] = source(window("Weekly", 90), window("Weekly · Sonnet", 9))
+        self.assertNotIn("claude", quotas.eligible(self.snapshot, NOW))
+
+    def test_retry_timeout_preserves_only_completed_sources(self):
+        pending = {**self.snapshot, "pending": ["codex"]}
+        with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
+            clock.time.return_value = NOW
+            clock.monotonic.side_effect = [0, 4.3, 4.8, 6, 10.9, 11]
+            fetch.side_effect = [pending, TimeoutError, pending]
+            self.assertEqual(quotas.available(), ("opencode", "agy"))
+            self.assertEqual(quotas.available(), ("opencode", "agy"))
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_fetch_limits_timeout_to_remaining_poll_budget(self):
+        with (
+            patch.object(quotas, "HTTPConnection") as conn,
+            patch.object(quotas, "METER_FILE") as path,
+            patch.object(quotas, "time") as clock,
+        ):
+            path.read_text.return_value = "[::1]:8765"
+            clock.monotonic.side_effect = [4.8, 4.85, 4.9]
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.length = 0
+            response.read.return_value = b'{"pending":[],"sources":{}}'
+            quotas.fetch(deadline=5)
+            self.assertAlmostEqual(conn.call_args.kwargs["timeout"], 0.2)
+
     def test_bounded_wait_during_refresh(self):
         pending = {**self.snapshot, "pending": ["codex"]}
         with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
@@ -141,6 +208,14 @@ class Routing(PacketFixture):
             self.assertEqual(
                 packet.assignments("repair", ["agy"], 0, None, True), [("repair", "agy")]
             )
+
+    def test_reassign_only_the_missing_question_when_balances_change(self):
+        roster = ["claude", "codex", "agy"]
+        with patch.object(quotas, "available", side_effect=[("codex", "agy"), ("claude", "codex")]):
+            first = packet.assignments("behavior", roster, 0, None, True)
+            second = packet.assignments("failures", roster, 0, first[0][1], True)
+            self.assertEqual(first, [("behavior", "codex")])
+            self.assertEqual(second, [("failures", "claude")])
 
     def test_required_meter_cannot_fall_back_or_be_enabled_by_candidate(self):
         self.env["HOME"] = str(self.repo)

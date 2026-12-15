@@ -5,13 +5,17 @@ import json
 import sys
 import time
 from contextlib import closing
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
 from typing import TypeGuard
+from urllib.parse import urlsplit
 
 METER_FILE = Path.home() / ".config" / "quota-review" / "meter"
 MIN_LEFT = 10
 MAX_AGE = 15 * 60
+MAX_BODY_BYTES = 65536
+FETCH_TIMEOUT = 2
+POLL_SECONDS = 5
 PROVIDERS = {"claude": "claude", "codex": "codex", "opencode": "alibaba", "agy": "agy"}
 
 
@@ -23,22 +27,83 @@ def rows(value: object) -> TypeGuard[list[object]]:
     return isinstance(value, list)
 
 
-def fetch() -> dict[str, object]:
+def parse_address(raw: str) -> str:
+    """Validate a bare ``host:port`` Meter address (explicit port 1..65535)."""
+    address = raw.strip()
+    if not address or "://" in address or any(ch.isspace() for ch in address):
+        raise ValueError("Invalid Meter address")
+    parts = urlsplit(f"//{address}")
+    if (
+        not parts.hostname
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        raise ValueError("Invalid Meter address")
+    port = parts.port
+    port_text = parts.netloc.rsplit(":", 1)[1] if ":" in parts.netloc else ""
+    if (
+        port is None
+        or not (1 <= port <= 65535)
+        or not (port_text.isascii() and port_text.isdigit())
+    ):
+        raise ValueError("Invalid Meter port")
+    return address
+
+
+def _read_bounded(response: HTTPResponse, *, deadline: float) -> bytes:
+    """Read an HTTP response body completely within MAX_BODY_BYTES and deadline."""
+    if deadline - time.monotonic() <= 0:
+        raise TimeoutError("Meter response read timed out")
+    raw = response.read(MAX_BODY_BYTES + 1)
+    if time.monotonic() > deadline:
+        raise TimeoutError("Meter response read timed out")
+    if len(raw) > MAX_BODY_BYTES:
+        raise ValueError("Meter response exceeds maximum size")
+    remaining = getattr(response, "length", None)
+    if isinstance(remaining, int) and not isinstance(remaining, bool) and remaining > 0:
+        raise ValueError("Incomplete Meter response")
+    return raw
+
+
+def fetch(timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None) -> dict[str, object]:
     try:
-        address = METER_FILE.read_text(encoding="utf-8").strip()
+        raw_address = METER_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
-        address = "127.0.0.1:8765"
-    if not address:
-        raise ValueError("Empty Meter address")
-    with closing(HTTPConnection(address, timeout=2)) as conn:
+        raw_address = "127.0.0.1:8765"
+    address = parse_address(raw_address)
+    now = time.monotonic()
+    effective_timeout = timeout
+    if deadline is not None:
+        remaining = deadline - now
+        if remaining <= 0:
+            raise TimeoutError("Meter request timed out")
+        effective_timeout = min(timeout, remaining)
+    read_deadline = now + effective_timeout
+    with closing(HTTPConnection(address, timeout=effective_timeout)) as conn:
         conn.request("GET", "/api/quotas")
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("Unexpected Meter status")
-        data = json.loads(response.read(65536))
+        raw_body = _read_bounded(response, deadline=read_deadline)
+        data = json.loads(raw_body)
     if not record(data):
         raise ValueError("Invalid Meter data")
     return data
+
+
+def _pending_providers(snapshot: dict[str, object]) -> list[str]:
+    pending = snapshot.get("pending")
+    if not rows(pending):
+        raise ValueError("Invalid Meter snapshot")
+    validated: list[str] = []
+    for item in pending:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("Invalid Meter snapshot")
+        validated.append(item)
+    return validated
 
 
 def applies(reviewer: str, name: str) -> bool:
@@ -90,9 +155,9 @@ def sufficient(reviewer: str, source: object, now: int) -> bool:
 
 
 def eligible(snapshot: dict[str, object], now: int) -> tuple[str, ...]:
-    pending = snapshot.get("pending")
+    pending = _pending_providers(snapshot)
     sources = snapshot.get("sources")
-    if not rows(pending) or not record(sources):
+    if not record(sources):
         raise ValueError("Invalid Meter snapshot")
     return tuple(
         reviewer
@@ -101,17 +166,28 @@ def eligible(snapshot: dict[str, object], now: int) -> tuple[str, ...]:
     )
 
 
+def _poll_pending(snapshot: dict[str, object], deadline: float) -> dict[str, object]:
+    """Give an in-progress background refresh a bounded window to settle."""
+    while True:
+        pending = _pending_providers(snapshot)
+        if not any(key in pending for key in PROVIDERS.values()):
+            return snapshot
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return snapshot
+        time.sleep(min(0.5, remaining))
+        if deadline - time.monotonic() <= 0:
+            return snapshot
+        try:
+            snapshot = fetch(deadline=deadline)
+        except TimeoutError:
+            return snapshot
+
+
 def available() -> tuple[str, ...]:
     try:
-        snapshot = fetch()
-        # Give an in-progress background refresh a few seconds to settle.
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            pending = snapshot.get("pending")
-            if not rows(pending) or not any(key in pending for key in PROVIDERS.values()):
-                break
-            time.sleep(0.5)
-            snapshot = fetch()
+        deadline = time.monotonic() + POLL_SECONDS
+        snapshot = _poll_pending(fetch(deadline=deadline), deadline)
         choices = eligible(snapshot, int(time.time()))
     except (OSError, HTTPException, ValueError, RecursionError) as exc:
         raise ValueError("Cannot read Meter /api/quotas. Check the host and retry.") from exc
