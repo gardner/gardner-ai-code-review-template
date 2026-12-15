@@ -1,23 +1,38 @@
-"""Read Meter's cached quotas. No provider calls, repository data or model credentials."""
+"""Read Meter's ranked quotas. No provider calls, repository data or model credentials."""
 
 import argparse
 import json
+import math
+import re
 import sys
 import time
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from pathlib import Path
 from socket import socket
-from typing import TypeGuard
+from typing import NamedTuple, TypeGuard
 from urllib.parse import urlsplit
 
 METER_FILE = Path.home() / ".config" / "quota-review" / "meter"
 MIN_LEFT = 10
-MAX_AGE = 15 * 60
+MAX_AGE = 16 * 60
 MAX_BODY_BYTES = 65536
 FETCH_TIMEOUT = 2
 POLL_SECONDS = 5
-PROVIDERS = {"claude": "claude", "codex": "codex", "opencode": "alibaba", "agy": "agy"}
+RANK_BY = "pace"
+RANK_MODES = ("pace", "quota", "tier")
+REVIEWERS = ("claude", "codex", "agy-claude", "agy", "opencode")
+WATCHED_PROVIDERS = frozenset({"claude", "codex", "alibaba", "agy", "zai"})
+SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+
+
+class Recommendation(NamedTuple):
+    reviewer: str
+    cli: str
+    model: str
+    left: float
+    pace: float | None
+    reset: int | None
 
 
 def record(value: object) -> TypeGuard[dict[str, object]]:
@@ -80,7 +95,11 @@ def _read_bounded(response: HTTPResponse, *, deadline: float, sock: socket | Non
     return bytes(data)
 
 
-def fetch(timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None) -> dict[str, object]:
+def fetch(
+    timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None, by: str = RANK_BY
+) -> dict[str, object]:
+    if by not in RANK_MODES:
+        raise ValueError("Invalid Meter rank mode")
     try:
         raw_address = METER_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -95,7 +114,7 @@ def fetch(timeout: float = FETCH_TIMEOUT, *, deadline: float | None = None) -> d
         effective_timeout = min(timeout, remaining)
     read_deadline = now + effective_timeout
     with closing(HTTPConnection(address, timeout=effective_timeout)) as conn:
-        conn.request("GET", "/api/quotas")
+        conn.request("GET", f"/api/rank?by={by}&min_left={MIN_LEFT}")
         # HTTP/1.0 may detach this socket from the connection on getresponse().
         sock = conn.sock
         _limit_wait(sock, read_deadline)
@@ -122,71 +141,129 @@ def _pending_providers(snapshot: dict[str, object]) -> list[str]:
     return validated
 
 
-def applies(reviewer: str, name: str) -> bool:
-    if reviewer == "agy":
-        return name.startswith("Gemini · ")
-    if reviewer == "claude":
-        # The manual Claude assignment uses Sonnet and shares the all-model limits.
-        return " · " not in name or "sonnet" in name.casefold()
-    return True
+def _safe_token(value: object) -> str:
+    if not isinstance(value, str) or not SAFE_TOKEN_RE.fullmatch(value):
+        raise ValueError("Invalid Meter snapshot")
+    return value
 
 
-def healthy(window: dict[str, object], now: int) -> bool:
-    left = window.get("left")
-    reset = window.get("reset")
-    return (
-        isinstance(left, int | float)
-        and not isinstance(left, bool)
-        and MIN_LEFT <= left <= 100
-        and (
-            reset is None
-            or (isinstance(reset, int) and not isinstance(reset, bool) and reset > now)
-        )
-    )
+def _valid_percent(value: object) -> float:
+    if (
+        not isinstance(value, int | float)
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or not (0 <= value <= 100)
+    ):
+        raise ValueError("Invalid Meter snapshot")
+    return float(value)
 
 
-def sufficient(reviewer: str, source: object, now: int) -> bool:
-    if not record(source):
-        return False
-    if source.get("failed") is not False or source.get("stale") is not False:
-        return False
-    at = source.get("at")
-    if not isinstance(at, int) or isinstance(at, bool) or not 0 <= now - at < MAX_AGE:
-        return False
-    windows = source.get("value")
-    if not rows(windows):
-        return False
-    found = False
-    for window in windows:
-        if not record(window):
-            return False
-        name = window.get("name")
-        if not isinstance(name, str) or not name.strip():
-            return False
-        if applies(reviewer, name):
-            if not healthy(window, now):
-                return False
-            found = True
-    return found
+def _valid_reset(value: object) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError("Invalid Meter snapshot")
+    return value
+
+
+def _valid_pace(value: object) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, int | float) or isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError("Invalid Meter snapshot")
+    return float(value)
+
+
+def _reviewer_for(cli: str, provider: str, model: str, pool: str | None) -> str | None:
+    if cli == "agy" and provider == "agy":
+        if pool is None:
+            return None
+        pool_key = pool.casefold()
+        if pool_key == "claude + gpt" and "claude" in model.casefold():
+            return "agy-claude"
+        if pool_key == "gemini":
+            return "agy"
+        return None
+    if cli == "claude" and provider == "claude":
+        return "claude"
+    if cli == "codex" and provider == "codex":
+        return "codex"
+    if cli == "opencode" and provider in ("alibaba", "zai"):
+        return "opencode"
+    return None
+
+
+def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
+    pending = set(_pending_providers(snapshot))
+    items = snapshot.get("ranked")
+    if not rows(items):
+        raise ValueError("Invalid Meter snapshot")
+    started = snapshot.get("started")
+    if items:
+        if (
+            not isinstance(started, int)
+            or isinstance(started, bool)
+            or not -60 <= now - started < MAX_AGE
+        ):
+            raise ValueError("Invalid Meter snapshot")
+    elif started is not None and (not isinstance(started, int) or isinstance(started, bool)):
+        raise ValueError("Invalid Meter snapshot")
+    picks: list[Recommendation] = []
+    seen: set[str] = set()
+    for item in items:
+        if not record(item):
+            raise ValueError("Invalid Meter snapshot")
+        cli = _safe_token(item.get("cli"))
+        provider = _safe_token(item.get("provider"))
+        model = _safe_token(item.get("model"))
+        pool = item.get("pool")
+        if pool is not None and (
+            not isinstance(pool, str) or not pool.strip() or "\n" in pool or "\r" in pool
+        ):
+            raise ValueError("Invalid Meter snapshot")
+        left = _valid_percent(item.get("left"))
+        reset = _valid_reset(item.get("reset"))
+        pace = _valid_pace(item.get("pace"))
+        windows = item.get("windows")
+        if not rows(windows) or not windows:
+            raise ValueError("Invalid Meter snapshot")
+        windows_ok = True
+        min_left = left
+        for window in windows:
+            if not record(window):
+                raise ValueError("Invalid Meter snapshot")
+            name = window.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Invalid Meter snapshot")
+            w_left = _valid_percent(window.get("left"))
+            w_reset = _valid_reset(window.get("reset"))
+            min_left = min(min_left, w_left)
+            if w_left < MIN_LEFT or (w_reset is not None and w_reset <= now):
+                windows_ok = False
+        if (
+            not windows_ok
+            or provider in pending
+            or left < MIN_LEFT
+            or (reset is not None and reset <= now)
+        ):
+            continue
+        reviewer = _reviewer_for(cli, provider, model, pool)
+        if reviewer is None or reviewer in seen:
+            continue
+        seen.add(reviewer)
+        picks.append(Recommendation(reviewer, cli, model, min_left, pace, reset))
+    return tuple(picks)
 
 
 def eligible(snapshot: dict[str, object], now: int) -> tuple[str, ...]:
-    pending = _pending_providers(snapshot)
-    sources = snapshot.get("sources")
-    if not record(sources):
-        raise ValueError("Invalid Meter snapshot")
-    return tuple(
-        reviewer
-        for reviewer, provider in PROVIDERS.items()
-        if provider not in pending and sufficient(reviewer, sources.get(provider), now)
-    )
+    return tuple(rec.reviewer for rec in ranked(snapshot, now))
 
 
 def _poll_pending(snapshot: dict[str, object], deadline: float) -> dict[str, object]:
     """Give an in-progress background refresh a bounded window to settle."""
     while True:
         pending = _pending_providers(snapshot)
-        if not any(key in pending for key in PROVIDERS.values()):
+        if not any(key in pending for key in WATCHED_PROVIDERS):
             return snapshot
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -200,26 +277,34 @@ def _poll_pending(snapshot: dict[str, object], deadline: float) -> dict[str, obj
             return snapshot
 
 
-def available() -> tuple[str, ...]:
+def available_recommendations() -> tuple[Recommendation, ...]:
     try:
         deadline = time.monotonic() + POLL_SECONDS
         snapshot = _poll_pending(fetch(deadline=deadline), deadline)
-        choices = eligible(snapshot, int(time.time()))
+        picks = ranked(snapshot, int(time.time()))
     except (OSError, HTTPException, ValueError, RecursionError) as exc:
-        raise ValueError("Cannot read Meter /api/quotas. Check the host and retry.") from exc
-    skipped = [reviewer for reviewer in PROVIDERS if reviewer not in choices]
+        raise ValueError("Cannot read Meter /api/rank. Check the host and retry.") from exc
+    chosen = {rec.reviewer for rec in picks}
+    skipped = [reviewer for reviewer in REVIEWERS if reviewer not in chosen]
     if skipped:
         print(f"Skipped (below {MIN_LEFT}% or unconfirmed): {', '.join(skipped)}", file=sys.stderr)
-    return choices
+    return picks
+
+
+def available() -> tuple[str, ...]:
+    return tuple(rec.reviewer for rec in available_recommendations())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check one reviewer's current quota.")
-    parser.add_argument("reviewer", choices=PROVIDERS)
+    parser.add_argument("reviewer", choices=REVIEWERS)
     args = parser.parse_args()
     try:
-        if args.reviewer not in available():
+        picks = {rec.reviewer: rec for rec in available_recommendations()}
+        rec = picks.get(args.reviewer)
+        if rec is None:
             parser.exit(1, f"{args.reviewer} is ineligible. Reassign or retry later.\n")
+        print(f"{rec.reviewer}: {rec.cli} / {rec.model} ({rec.left:g}% left)")
     except ValueError as error:
         parser.exit(1, f"{error}\n")
 

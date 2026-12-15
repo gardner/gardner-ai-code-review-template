@@ -27,10 +27,14 @@ sharing it. Omit credentials, private records and unapproved code.
 
 - Give **behavior** to one reviewer and **failures** to the other. Keep
   findings separate until both return.
-- The default order is Claude Code, Codex, OpenCode and Antigravity. Use
-  `--reviewers copilot-cli,cursor-agent` or another ordered list to override
-  `GARDNER_REVIEWERS`. Labels are for manual handoff. One label permits two
-  sessions of the same client only if the project allows it and Meter is off.
+- The default order is Claude Code (`claude`), Codex (`codex`), Antigravity
+  Claude (`agy-claude`), Antigravity Gemini (`agy`) and OpenCode (`opencode`).
+  Use `--reviewers copilot-cli,cursor-agent` or another ordered list to override
+  `GARDNER_REVIEWERS`. Labels are for manual handoff. Pairs enforce model-family
+  independence: `claude` and `agy-claude` share the Claude family and will not
+  be paired together, while `agy` (Gemini) and `agy-claude` (Claude) may pair.
+  One label permits two sessions of the same client only if the project allows
+  it and Meter is off.
 - Use `--round N` for rotation between work items. Keep it fixed for repairs.
 - Use `--ocr` with a trusted target's `.opencodereview/rule.json` and pnpm to
   select files and rules via the pinned OpenCodeReview delegation CLI.
@@ -44,20 +48,25 @@ Use `--meter` when requested. The exact marker
 also requires it. Without either, reviewer selection works offline.
 The [quota helper](../scripts/review_quotas.py) reads a trusted host and port
 from `~/.config/quota-review/meter` or uses `127.0.0.1:8765`. It sends an HTTP
-GET to `/api/quotas` without any project data. Never put the address in Git.
+GET to `/api/rank?by=pace&min_left=10` without any project data. Never put the
+address in Git.
 
-Meter requires **at least 10% left in every applicable window**. It uses
-Claude's shared and Sonnet limits, Codex's account, Alibaba's Token Plan for
-OpenCode Qwen, and the Gemini pool for agy. Confirm the actual model and
-billing route manually. Keep personal plans interactive. Unmapped clients,
-failed, missing, pending, expired and stale readings are ineligible.
-A pair requires two different eligible clients. A required check that cannot
-run leaves a gap. Never disable it to force a result.
+Meter requires **at least 10% left in every applicable window** and ranks
+eligible CLI/model pools by **pace** ("use it or lose it", prioritizing quota
+ahead of its reset window). It covers Claude Code (`claude`), Codex (`codex`),
+Antigravity's `Claude + GPT` Anthropic pool (`agy-claude`), Antigravity's
+`Gemini` pool (`agy`) and OpenCode (`opencode`), printing the recommended CLI
+and model for each assignment. Confirm the actual model and billing route
+manually. Keep personal plans interactive. Unmapped clients, failed, missing,
+pending, expired and stale readings are ineligible. A pair requires two eligible
+reviewers from different model families. A required check that cannot run leaves
+a gap. Never disable it to force a result.
 
 For a delayed launch, check again with
-`python3 "$skill/scripts/review_quotas.py" codex` using the actual client.
-Retain completed work and reassign only the outstanding question, e.g.
-`failures --paired-with claude` when Claude already covered behavior.
+`python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `claude`,
+`agy`, `opencode`) using the actual client. Retain completed work and reassign
+only the outstanding question, e.g. `failures --paired-with agy-claude` when
+`agy-claude` already covered behavior.
 
 ## Reconcile and follow up
 

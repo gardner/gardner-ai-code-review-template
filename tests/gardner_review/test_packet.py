@@ -102,7 +102,8 @@ class PacketTests(PacketFixture):
         self.assertIn(json.dumps(strange), output)
 
     def test_one_of_each_reviewer_per_round(self):
-        for turn in range(4):
+        expected_roster = ("claude", "codex", "agy-claude", "agy", "opencode")
+        for turn in range(len(expected_roster)):
             first_lines = [
                 self.packet(
                     role,
@@ -114,8 +115,29 @@ class PacketTests(PacketFixture):
                 ).splitlines()[0]
                 for role in ("behavior", "failures", "probe", "repair")
             ]
-            for tool in ("claude", "codex", "opencode", "agy"):
-                self.assertEqual(sum(tool in line for line in first_lines), 1)
+            assigned = [line.split("Assignment for ", 1)[1].split(" (", 1)[0] for line in first_lines]
+            self.assertEqual(len(set(assigned)), 4)
+            self.assertNotEqual(set(assigned[:2]), {"claude", "agy-claude"})
+            for tool in assigned:
+                self.assertIn(tool, expected_roster)
+
+    def test_offline_pair_prevents_same_model_family_and_allows_agy_with_agy_claude(self):
+        self.packet("--reviewers", "claude,agy-claude", success=False)
+        self.packet(
+            "failures", "--reviewers", "claude,agy-claude", "--paired-with", "claude", success=False
+        )
+        paired = self.packet("--reviewers", "claude,agy-claude,codex")
+        self.assertIn("for claude (behavior)", paired)
+        self.assertIn("for codex (failures)", paired)
+        rotated = self.packet("--reviewers", "claude,agy-claude,codex", "--round", "1")
+        self.assertIn("for agy-claude (behavior)", rotated)
+        self.assertIn("for codex (failures)", rotated)
+        agy_pair = self.packet("--reviewers", "agy,agy-claude")
+        self.assertIn("for agy (behavior)", agy_pair)
+        self.assertIn("for agy-claude (failures)", agy_pair)
+        single = self.packet("--reviewers", "agy-claude")
+        self.assertIn("for agy-claude (behavior)", single)
+        self.assertIn("for agy-claude (failures)", single)
 
     def test_large_patch_requires_local_inspection(self):
         self.write("big.txt", "x" * 65537)

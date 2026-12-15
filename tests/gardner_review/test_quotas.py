@@ -24,57 +24,277 @@ def window(name, left, reset=None):
     return {"name": name, "left": left, "reset": reset}
 
 
-def source(*windows):
-    return {"at": NOW, "failed": False, "stale": False, "value": list(windows)}
+def entry(
+    entry_id,
+    cli,
+    provider,
+    model,
+    left,
+    *,
+    pool=None,
+    tier="high",
+    pace=0.0,
+    reset=None,
+    windows=None,
+):
+    return {
+        "id": entry_id,
+        "cli": cli,
+        "provider": provider,
+        "model": model,
+        "pool": pool,
+        "tier": tier,
+        "left": left,
+        "pace": pace,
+        "reset": reset,
+        "windows": [window("Weekly", left, reset)] if windows is None else list(windows),
+    }
 
 
 class Meter(unittest.TestCase):
     def setUp(self):
-        self.sources = {
-            "claude": source(window("5-hour", 90), window("Weekly", 9.99)),
-            "codex": source(window("Weekly", 10, NOW + 1)),
-            "alibaba": source(window("Monthly", 11)),
-            "agy": source(window("Gemini · Weekly", 50), window("Claude + GPT · 5-hour", 0)),
-            "zai": source(window("Weekly", 0)),
+        self.ranked = [
+            entry(
+                "agy-opus",
+                "agy",
+                "agy",
+                "claude-opus-5-5-high",
+                100.0,
+                pool="Claude + GPT",
+                pace=18.0,
+                windows=[
+                    window("Claude + GPT · Weekly", 100.0),
+                    window("Claude + GPT · 5-hour", 100.0),
+                ],
+            ),
+            entry(
+                "agy-sonnet",
+                "agy",
+                "agy",
+                "claude-sonnet-5-5-high",
+                100.0,
+                pool="Claude + GPT",
+                tier="standard",
+                pace=18.0,
+                windows=[
+                    window("Claude + GPT · Weekly", 100.0),
+                    window("Claude + GPT · 5-hour", 100.0),
+                ],
+            ),
+            entry(
+                "codex-gpt-6.3-astra",
+                "codex",
+                "codex",
+                "gpt-6.3-astra",
+                10,
+                tier="flagship",
+                pace=5.0,
+                reset=NOW + 1,
+            ),
+            entry(
+                "claude-fable",
+                "claude",
+                "claude",
+                "fable",
+                87.0,
+                pool="Fable",
+                tier="flagship",
+                pace=4.0,
+                reset=NOW + 60,
+                windows=[
+                    window("5-hour", 95.0, NOW + 30),
+                    window("Weekly", 87.0, NOW + 60),
+                    window("Weekly · Fable", 100.0, NOW + 60),
+                ],
+            ),
+            entry(
+                "claude-sonnet",
+                "claude",
+                "claude",
+                "sonnet",
+                87.0,
+                pool="Sonnet",
+                tier="standard",
+                pace=4.0,
+                reset=NOW + 60,
+            ),
+            entry(
+                "agy-neon",
+                "agy",
+                "agy",
+                "gemini-4-neon-high",
+                80.0,
+                pool="Gemini",
+                tier="flagship",
+                pace=-10.0,
+                reset=NOW + 120,
+                windows=[
+                    window("Gemini · Weekly", 80.0, NOW + 120),
+                    window("Gemini · 5-hour", 85.0, NOW + 30),
+                ],
+            ),
+            entry(
+                "opencode-qwen4-max",
+                "opencode",
+                "alibaba",
+                "alibaba-token-plan/qwen4-max",
+                11.0,
+                pace=-50.0,
+                reset=NOW + 500,
+                windows=[window("Monthly", 11.0, NOW + 500)],
+            ),
+        ]
+        self.snapshot = {
+            "by": "pace",
+            "minLeft": 10,
+            "started": NOW,
+            "pending": [],
+            "ranked": list(self.ranked),
         }
-        self.snapshot = {"pending": [], "sources": self.sources}
 
-    def test_every_applicable_window_must_reach_ten_percent(self):
-        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex", "opencode", "agy"))
-        self.sources["alibaba"] = source(window("Monthly", 9), window("5-hour", 100))
-        self.sources["agy"] = source(window("Gemini · Weekly", 90), window("Gemini · 5-hour", 4))
-        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex",))
+    def test_ranked_entries_preserve_pace_order_and_pick_top_model_per_reviewer(self):
+        self.assertEqual(
+            quotas.eligible(self.snapshot, NOW),
+            ("agy-claude", "codex", "claude", "agy", "opencode"),
+        )
+        picks = {rec.reviewer: rec for rec in quotas.ranked(self.snapshot, NOW)}
+        self.assertEqual(picks["agy-claude"].cli, "agy")
+        self.assertEqual(picks["agy-claude"].model, "claude-opus-5-5-high")
+        self.assertEqual(picks["claude"].model, "fable")
+        self.assertEqual(picks["agy"].model, "gemini-4-neon-high")
+        self.assertEqual(picks["opencode"].model, "alibaba-token-plan/qwen4-max")
 
-    def test_configured_pool_only(self):
-        self.sources["agy"] = source(window("Claude + GPT · Weekly", 99))
-        self.sources["claude"] = source(window("Weekly", 81), window("Weekly · Fable", 0))
-        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("claude", "codex", "opencode"))
-        self.sources["claude"] = source(window("Weekly · Fable", 100))
-        self.assertNotIn("claude", quotas.eligible(self.snapshot, NOW))
+    def test_every_applicable_window_must_reach_ten_percent_and_be_unexpired(self):
+        self.snapshot["ranked"] = [
+            entry(
+                "agy-opus",
+                "agy",
+                "agy",
+                "claude-opus-5-5-high",
+                9.99,
+                pool="Claude + GPT",
+                windows=[window("Claude + GPT · Weekly", 9.99)],
+            ),
+            entry(
+                "agy-neon",
+                "agy",
+                "agy",
+                "gemini-4-neon-high",
+                80.0,
+                pool="Gemini",
+                windows=[
+                    window("Gemini · Weekly", 80.0, NOW + 60),
+                    window("Gemini · 5-hour", 9.0, NOW + 30),
+                ],
+            ),
+            entry(
+                "codex-gpt-6.3-astra",
+                "codex",
+                "codex",
+                "gpt-6.3-astra",
+                50.0,
+                reset=NOW,
+                windows=[window("Weekly", 50.0, NOW)],
+            ),
+            entry(
+                "opencode-glm-5.4",
+                "opencode",
+                "zai",
+                "zai-coding-plan/glm-5.4",
+                40.0,
+                reset=NOW + 60,
+                windows=[window("Weekly", 40.0, NOW + 60)],
+            ),
+        ]
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("opencode",))
 
-    def test_unconfirmed_readings_are_skipped(self):
-        self.snapshot["pending"] = ["alibaba"]
-        del self.sources["claude"]
-        for change in (
-            {"failed": True},
-            {"stale": True},
-            {"at": NOW - 900},
-            {"at": None},
-            {"at": NOW + 1},
-            {"value": []},
-            {"value": [window("Weekly", 80, NOW)]},
-            {"value": [window("Weekly", 90), None]},
-            *({"value": [window("Weekly", v)]} for v in (True, "90", 101, float("nan"))),
-        ):
-            with self.subTest(change=change):
-                self.sources["codex"] = source(window("Weekly", 90)) | change
-                self.assertEqual(quotas.eligible(self.snapshot, NOW), ("agy",))
-        self.sources["codex"] = {**source(window("Weekly", 80)), "at": True}
-        self.assertNotIn("codex", quotas.eligible(self.snapshot, 100))
-        self.sources["codex"] = {**source(window("Weekly", 80, True)), "at": 0}
-        self.assertNotIn("codex", quotas.eligible(self.snapshot, 0))
+    def test_agy_pool_and_model_mapping_is_strict(self):
+        self.snapshot["ranked"] = [
+            entry(
+                "agy-gpt",
+                "agy",
+                "agy",
+                "gpt-5-high",
+                100.0,
+                pool="Claude + GPT",
+                windows=[window("Claude + GPT · Weekly", 100.0)],
+            ),
+            entry(
+                "agy-other",
+                "agy",
+                "agy",
+                "mystery-model",
+                100.0,
+                pool="Experimental",
+                windows=[window("Experimental · Weekly", 100.0)],
+            ),
+            entry(
+                "agy-sonnet",
+                "agy",
+                "agy",
+                "claude-sonnet-5-5-high",
+                100.0,
+                pool="Claude + GPT",
+                windows=[window("Claude + GPT · Weekly", 100.0)],
+            ),
+        ]
+        picks = quotas.ranked(self.snapshot, NOW)
+        self.assertEqual(len(picks), 1)
+        self.assertEqual(picks[0].reviewer, "agy-claude")
+        self.assertEqual(picks[0].model, "claude-sonnet-5-5-high")
 
-    def test_get_only_and_no_repository_data(self):
+    def test_pending_providers_are_skipped(self):
+        self.snapshot["pending"] = ["claude", "alibaba"]
+        self.assertEqual(
+            quotas.eligible(self.snapshot, NOW),
+            ("agy-claude", "codex", "agy"),
+        )
+
+    def test_malformed_rank_snapshots_fail_closed(self):
+        bad_snapshots = [
+            {**self.snapshot, "ranked": "not-a-list"},
+            {**self.snapshot, "ranked": [None]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "model": "bad\nline"}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "cli": "agy --bad"}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "left": True}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "left": 101}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "left": float("nan")}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "reset": True}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "windows": []}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "windows": [None]}]},
+            {**self.snapshot, "ranked": [{**self.ranked[0], "windows": [window("Weekly", True)]}]},
+            {
+                **self.snapshot,
+                "ranked": [{**self.ranked[0], "windows": [window("Weekly", 50, True)]}],
+            },
+            {**self.snapshot, "started": None},
+            {**self.snapshot, "started": True},
+            {**self.snapshot, "started": NOW - quotas.MAX_AGE},
+            {**self.snapshot, "started": NOW + 61},
+        ]
+        for bad in bad_snapshots:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                quotas.eligible(bad, NOW)
+
+    def test_recommendation_left_never_exceeds_lowest_window(self):
+        self.snapshot["ranked"] = [
+            entry(
+                "agy-opus",
+                "agy",
+                "agy",
+                "claude-opus-5-5-high",
+                100.0,
+                pool="Claude + GPT",
+                windows=[
+                    window("Claude + GPT · Weekly", 100.0),
+                    window("Claude + GPT · 5-hour", 42.5),
+                ],
+            ),
+        ]
+        picks = quotas.ranked(self.snapshot, NOW)
+        self.assertEqual(picks[0].left, 42.5)
+
+    def test_get_only_requests_pace_rank_and_no_repository_data(self):
         with (
             patch.object(quotas, "HTTPConnection") as conn,
             patch.object(quotas, "METER_FILE") as path,
@@ -84,10 +304,10 @@ class Meter(unittest.TestCase):
             response.status = 200
             response.isclosed.side_effect = [False, True]
             response.length = 0
-            response.read1.return_value = b'{"pending":[],"sources":{}}'
+            response.read1.return_value = b'{"by":"pace","minLeft":10,"pending":[],"ranked":[]}'
             self.assertEqual(quotas.available(), ())
             conn.assert_called_once_with("meter.test:8765", timeout=2)
-            conn.return_value.request.assert_called_once_with("GET", "/api/quotas")
+            conn.return_value.request.assert_called_once_with("GET", "/api/rank?by=pace&min_left=10")
             conn.return_value.close.assert_called_once()
             response.status = 403
             with self.assertRaisesRegex(ValueError, "Meter"):
@@ -99,7 +319,7 @@ class Meter(unittest.TestCase):
             conn.assert_not_called()
 
     def test_meter_rejects_oversized_and_incomplete_responses(self):
-        body = b'{"pending":[],"sources":{}}'
+        body = b'{"by":"pace","minLeft":10,"pending":[],"ranked":[]}'
         padded = body.ljust(65536) + b"!"
         with (
             patch.object(quotas, "HTTPConnection") as conn,
@@ -157,18 +377,18 @@ class Meter(unittest.TestCase):
             with self.assertRaises(ValueError):
                 quotas.eligible({**self.snapshot, "pending": pending}, NOW)
 
-    def test_sonnet_limit_blocks_the_shared_client(self):
-        self.sources["claude"] = source(window("Weekly", 90), window("Weekly · Sonnet", 9))
-        self.assertNotIn("claude", quotas.eligible(self.snapshot, NOW))
-
     def test_retry_timeout_preserves_only_completed_sources(self):
         pending = {**self.snapshot, "pending": ["codex"]}
         with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
             clock.time.return_value = NOW
             clock.monotonic.side_effect = [0, 4.3, 4.8, 6, 10.9, 11]
             fetch.side_effect = [pending, TimeoutError, pending]
-            self.assertEqual(quotas.available(), ("opencode", "agy"))
-            self.assertEqual(quotas.available(), ("opencode", "agy"))
+            self.assertEqual(
+                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+            )
+            self.assertEqual(
+                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+            )
             self.assertEqual(fetch.call_count, 3)
 
     def test_fetch_limits_timeout_to_remaining_poll_budget(self):
@@ -183,8 +403,7 @@ class Meter(unittest.TestCase):
             response.status = 200
             response.length = 0
             response.isclosed.side_effect = [False, True]
-            response.length = 0
-            response.read1.return_value = b'{"pending":[],"sources":{}}'
+            response.read1.return_value = b'{"by":"pace","minLeft":10,"pending":[],"ranked":[]}'
             quotas.fetch(deadline=5)
             self.assertAlmostEqual(conn.call_args.kwargs["timeout"], 0.2)
 
@@ -194,19 +413,24 @@ class Meter(unittest.TestCase):
             clock.time.return_value = NOW
             clock.monotonic.side_effect = [0, 1, 2, 3, 9]
             fetch.side_effect = [pending, self.snapshot, pending]
-            self.assertEqual(quotas.available(), ("codex", "opencode", "agy"))
-            self.assertEqual(quotas.available(), ("opencode", "agy"))
+            self.assertEqual(
+                quotas.available(), ("agy-claude", "codex", "claude", "agy", "opencode")
+            )
+            self.assertEqual(
+                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+            )
             clock.sleep.assert_called_once()
 
-    def test_failed_meter_or_delayed_codex_check(self):
+    def test_failed_meter_or_delayed_reviewer_check(self):
         with (
             patch.object(quotas, "fetch", side_effect=TimeoutError),
             self.assertRaisesRegex(ValueError, "Meter"),
         ):
             quotas.available()
+        rec = quotas.Recommendation("agy-claude", "agy", "claude-opus-5-5-high", 100.0, 0.0, None)
         with (
-            patch.object(sys, "argv", ["check", "codex"]),
-            patch.object(quotas, "available", side_effect=[("agy",), ("codex",)]),
+            patch.object(sys, "argv", ["check", "agy-claude"]),
+            patch.object(quotas, "available_recommendations", side_effect=[(), (rec,)]),
         ):
             with self.assertRaises(SystemExit) as stopped:
                 quotas.main()
@@ -215,11 +439,11 @@ class Meter(unittest.TestCase):
 
 
 class Routing(PacketFixture):
-    def test_one_snapshot_for_pair_and_explicit_roster(self):
+    def test_one_snapshot_for_pair_uses_meter_rank_order_and_roster(self):
         self.env["HOME"] = str(self.repo)
         with patch.object(quotas, "available", return_value=("codex", "agy")) as available:
             selected = packet.assignments("pair", ["claude", "agy", "codex"], 0, None, True)
-            self.assertEqual(selected, [("behavior", "agy"), ("failures", "codex")])
+            self.assertEqual(selected, [("behavior", "codex"), ("failures", "agy")])
             available.assert_called_once_with()
             for i in range(4):
                 result = packet.assignments("pair", ["codex", "agy"], i, None, True)
@@ -235,6 +459,80 @@ class Routing(PacketFixture):
             self.assertEqual(
                 packet.assignments("repair", ["agy"], 0, None, True), [("repair", "agy")]
             )
+
+    def test_model_family_independence_blocks_claude_with_agy_claude_and_allows_agy(self):
+        roster = ["claude", "codex", "agy-claude", "agy", "opencode"]
+        with patch.object(quotas, "available", return_value=("agy-claude", "claude", "agy")):
+            self.assertEqual(
+                packet.assignments("pair", roster, 0, None, True),
+                [("behavior", "agy-claude"), ("failures", "agy")],
+            )
+            self.assertEqual(
+                packet.assignments("failures", roster, 0, None, True),
+                [("failures", "agy")],
+            )
+            self.assertEqual(
+                packet.assignments("failures", roster, 0, "claude", True),
+                [("failures", "agy")],
+            )
+            self.assertEqual(
+                packet.assignments("failures", roster, 0, "agy", True),
+                [("failures", "agy-claude")],
+            )
+            self.assertEqual(
+                packet.assignments("repair", roster, 0, None, True),
+                [("repair", "agy-claude")],
+            )
+        with patch.object(quotas, "available", return_value=("agy-claude", "claude")):
+            for role in ("pair", "behavior", "failures"):
+                with self.subTest(role=role), self.assertRaises(ValueError):
+                    packet.assignments(role, roster, 0, None, True)
+            with self.assertRaises(ValueError):
+                packet.assignments("failures", roster, 0, "claude", True)
+            self.assertEqual(
+                packet.assignments("failures", roster, 0, "codex", True),
+                [("failures", "agy-claude")],
+            )
+            self.assertEqual(
+                packet.assignments("probe", roster, 0, None, True),
+                [("probe", "agy-claude")],
+            )
+
+    def test_meter_pick_prints_recommended_model_in_packet_with_single_fetch(self):
+        recs = (
+            quotas.Recommendation("agy-claude", "agy", "claude-opus-5-5-high", 100.0, 12.0, None),
+            quotas.Recommendation("claude", "claude", "fable", 87.0, 10.0, NOW + 60),
+            quotas.Recommendation("codex", "codex", "gpt-6.3-astra", 91.0, 5.0, NOW + 120),
+        )
+        args = packet.argparse.Namespace(
+            role="pair",
+            base="main",
+            head="HEAD",
+            reviewers=packet.reviewers(packet.DEFAULT_REVIEWERS),
+            since=None,
+            round=0,
+            question="",
+            ocr=False,
+            patch=False,
+            meter=True,
+            paired_with=None,
+        )
+        with (
+            patch.object(quotas, "available_recommendations", return_value=recs) as fetch_recs,
+            patch.object(packet, "git", side_effect=lambda *a: self._git_bytes(*a)),
+        ):
+            output = packet.prepare(args)
+        fetch_recs.assert_called_once_with()
+        self.assertIn("Assignment for agy-claude (behavior).", output)
+        self.assertIn("Meter pick: agy / claude-opus-5-5-high (100% left)", output)
+        self.assertIn("Assignment for codex (failures).", output)
+        self.assertIn("Meter pick: codex / gpt-6.3-astra (91% left)", output)
+        self.assertNotIn("Assignment for claude", output)
+
+    def _git_bytes(self, *args):
+        import subprocess
+
+        return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env)
 
     def test_reassign_only_the_missing_question_when_balances_change(self):
         roster = ["claude", "codex", "agy"]
