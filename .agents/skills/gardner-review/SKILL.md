@@ -11,10 +11,10 @@ that question and follow its consequences across the codebase. Never start
 another reviewer from a review.
 
 For a request to prepare or coordinate independent reviews, use the
-[coordination guide](references/coordination.md). For successive review
-iterations on the same change set, use a different harness-model combination
-when eligible options are available, instead of repeating the same pair. A
-direct review needs only the supplied code or checkout. No extra client,
+[coordination guide](references/coordination.md). When eligible options are
+available, consider using a different harness-model combination on successive
+review iterations of the same change set rather than repeating the same pair.
+A direct review needs only the supplied code or checkout. No extra client,
 dashboard or repository installation is required.
 
 ## Establish the scope
