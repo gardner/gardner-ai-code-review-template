@@ -38,9 +38,11 @@ sharing it. Omit credentials, private records and unapproved code.
 - Use `--round N` to rotate reviewers across PRs. On successive review or
   repair iterations of the same change set, consider trying a new harness-model
   combination when eligible options are available (for example by incrementing
-  `--round` or picking another pair from different model families). Fresh pairs
-  often bring a useful second perspective and catch blind spots the earlier
-  pair missed.
+  `--round` or picking another pair from different model families, such as
+  `agy-claude` paired with `codex` or `agy`). Under Meter's pace ranking, an
+  untouched rolling pool like `agy-claude` (`pace: 0`, no active reset timer
+  yet) can sit behind already-ticking pools at `--round 0`, so rotating
+  `--round` helps put that quota to use and brings a fresh perspective.
 - Use `--ocr` with a trusted target's `.opencodereview/rule.json` and pnpm to
   select files and rules via the pinned OpenCodeReview delegation CLI.
   Account for exclusions and deletions separately. `--patch` includes the
