@@ -45,7 +45,11 @@ sharing it. Omit credentials, private records and unapproved code.
 
 Use `--meter` when requested. The exact marker
 `<!-- gardner-review: require-meter -->` in the trusted target's REVIEW.md
-also requires it. Without either, reviewer selection works offline.
+also requires it. When neither `--meter` nor `require-meter` is specified, do
+not assume offline defaults on the user's behalf: **ask the user what to do**
+(whether to run with `--meter`, or which coding agents and models to use
+offline). The helper itself still runs offline when explicitly invoked without
+`--meter`.
 The [quota helper](../scripts/review_quotas.py) reads a trusted host and port
 from `~/.config/quota-review/meter` or uses `127.0.0.1:8765`. It requires a
 Meter server exposing `/api/rank` and sends an HTTP GET to
@@ -60,8 +64,13 @@ Antigravity's `Claude + GPT` Anthropic pool (`agy-claude`), Antigravity's
 and model for each assignment. Confirm the actual model and billing route
 manually. Keep personal plans interactive. Unmapped clients, failed, missing,
 pending, expired and stale readings are ineligible. A pair requires two eligible
-reviewers from different model families. A required check that cannot run leaves
-a gap. Never disable it to force a result.
+reviewers from different model families.
+
+Meter checks **fail closed**: if Meter is unavailable, errors, or leaves fewer
+than two eligible reviewers from different model families, stop—never silently
+fall back or disable a required check. Report the failure and **ask the user
+which coding agents and models to use** (or whether to wait and retry). A
+required check that cannot run leaves a gap.
 
 For a delayed launch, check again with
 `python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `claude`,
