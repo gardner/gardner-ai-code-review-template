@@ -35,7 +35,12 @@ sharing it. Omit credentials, private records and unapproved code.
   be paired together, while `agy` (Gemini) and `agy-claude` (Claude) may pair.
   One label permits two sessions of the same client only if the project allows
   it and Meter is off.
-- Use `--round N` for rotation between work items. Keep it fixed for repairs.
+- Use `--round N` to rotate reviewers across PRs and across successive
+  iterations on the same change set. Prefer a new harness-model combination on
+  each new review pass or repair iteration instead of repeating the same pair,
+  for example by incrementing `--round` (`--round 1`, `--round 2`) or selecting
+  other eligible reviewers from different model families. Fresh pairs bring a
+  new perspective and help catch blind spots that the earlier pair missed.
 - Use `--ocr` with a trusted target's `.opencodereview/rule.json` and pnpm to
   select files and rules via the pinned OpenCodeReview delegation CLI.
   Account for exclusions and deletions separately. `--patch` includes the
@@ -92,6 +97,9 @@ python3 "$packet" repair --base "$base" --head "$new_head" --since "$head" \
   --question "Do both retry paths now preserve the first result?"
 ```
 
-Use the same reviewer list, round and required flags. Pass the prior evidence
-to a repair reviewer. Recompute from the target after a rebase. A failed,
+Keep the required flags (`--meter`, `--ocr`) and pass the prior evidence to a
+repair reviewer. For successive review or repair passes on the same change set,
+increment `--round` (or select another eligible harness-model pair from
+different model families) so a fresh combination checks the updated code instead
+of repeating the same pair. Recompute from the target after a rebase. A failed,
 incomplete or quiet review cannot clear prior findings.
