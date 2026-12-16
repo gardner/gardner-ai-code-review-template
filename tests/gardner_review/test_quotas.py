@@ -525,7 +525,7 @@ class Meter(unittest.TestCase):
     def test_failed_meter_or_delayed_reviewer_check(self):
         with (
             patch.object(quotas, "fetch", side_effect=TimeoutError),
-            self.assertRaisesRegex(ValueError, "Meter"),
+            self.assertRaisesRegex(ValueError, "ask the user which coding agents and models"),
         ):
             quotas.available()
         rec = quotas.Recommendation("agy-claude", "agy", "claude-opus-5-5-high", 100.0, 0.0, None)

@@ -380,7 +380,10 @@ def available_recommendations() -> tuple[Recommendation, ...]:
         snapshot = _poll_pending(fetch(deadline=deadline), deadline)
         picks = ranked(snapshot, int(time.time()))
     except (OSError, HTTPException, ValueError, RecursionError) as exc:
-        raise ValueError("Cannot read Meter /api/rank. Check the host and retry.") from exc
+        raise ValueError(
+            "Cannot read Meter /api/rank. Check the host, retry, or ask the user "
+            "which coding agents and models to use."
+        ) from exc
     chosen = {rec.reviewer for rec in picks}
     skipped = [reviewer for reviewer in REVIEWERS if reviewer not in chosen]
     if skipped:

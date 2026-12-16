@@ -67,7 +67,9 @@ Choose one command. Inspect each prompt and give it to a fresh manual session.
 The [coordination guide](.agents/skills/gardner-review/references/coordination.md)
 covers `--meter`, `--ocr`, rotation, independent questions and repair verification.
 Use Meter for supported plans only. It excludes clients below 10% in any
-applicable window. A required check fails closed if readings are unavailable.
+applicable window and fails closed if readings are unavailable; if Meter fails,
+or neither `--meter` nor `require-meter` is specified, ask the user how to
+proceed and which coding agents and models to use.
 
 ## Adopt project policies and CI
 
