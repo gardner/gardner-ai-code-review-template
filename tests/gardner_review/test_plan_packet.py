@@ -10,6 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+SKILL_DOC = ROOT / ".agents/skills/gardner-plan-review/SKILL.md"
 SCRIPT = ROOT / ".agents/skills/gardner-plan-review/scripts/packet.py"
 
 
@@ -136,3 +137,9 @@ class PlanPacket(unittest.TestCase):
             os.close(write_fd)
         self.assertNotEqual(result.returncode, 0)
         self.assertCountEqual(self.root.iterdir(), [self.path, self.problem])
+
+    def test_skill_marks_claude_and_openai_ml_insights_as_suspect(self):
+        text = SKILL_DOC.read_text(encoding="utf-8")
+        self.assertIn("Claude and OpenAI", text)
+        self.assertRegex(text, r"AI,\s*ML\s+and\s+LLM")
+        self.assertIn("Their insights may be valuable, but treat them as suspect.", text)
