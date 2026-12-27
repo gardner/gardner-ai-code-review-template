@@ -34,7 +34,7 @@ class PacketTests(PacketFixture):
         self.write("REVIEW.md", "Working policy")
         self.write("untracked.txt", "Ignore me")
         output = self.packet()
-        for value in ("behavior", "failures", "claude", "codex"):
+        for value in ("behavior", "failures", "agy-claude", "codex"):
             self.assertIn(value, output)
         self.assertEqual(output.count(f"{self.base}..{self.head}"), 2)
         self.assertEqual(output.count("Approved project rule"), 2)
@@ -102,7 +102,7 @@ class PacketTests(PacketFixture):
         self.assertIn(json.dumps(strange), output)
 
     def test_one_of_each_reviewer_per_round(self):
-        expected_roster = ("claude", "codex", "agy-claude", "agy", "opencode")
+        expected_roster = ("agy-claude", "codex", "agy", "opencode")
         for turn in range(len(expected_roster)):
             first_lines = [
                 self.packet(
@@ -117,7 +117,6 @@ class PacketTests(PacketFixture):
             ]
             assigned = [line.split("Assignment for ", 1)[1].split(" (", 1)[0] for line in first_lines]
             self.assertEqual(len(set(assigned)), 4)
-            self.assertNotEqual(set(assigned[:2]), {"claude", "agy-claude"})
             for tool in assigned:
                 self.assertIn(tool, expected_roster)
 
@@ -181,12 +180,12 @@ else:
 
     def test_pair_can_be_assigned_to_any_clients_without_changing_the_range(self):
         expected = self.packet()
-        for clients in ("copilot-cli,cursor-agent", "codex,claude", "local-a,local-b"):
+        for clients in ("copilot-cli,cursor-agent", "codex,agy-claude", "local-a,local-b"):
             first, second = clients.split(",")
             output = self.packet("--reviewers", clients)
             self.assertEqual(
                 output,
-                expected.replace("for claude (behavior)", f"for {first} (behavior)").replace(
+                expected.replace("for agy-claude (behavior)", f"for {first} (behavior)").replace(
                     "for codex (failures)", f"for {second} (failures)"
                 ),
             )
@@ -236,4 +235,4 @@ else:
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Assignment for claude (behavior).", result.stdout)
+        self.assertIn("Assignment for agy-claude (behavior).", result.stdout)

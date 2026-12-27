@@ -50,12 +50,13 @@ keeps each reviewer on the same snapshot and checks for changes before editing.
 ## Review a change
 
 In Codex ask `$gardner-review Review the current change and check related cases`.
-In Claude Code use `/gardner-review`. In other clients select `gardner-review`
-or ask the client to read the trusted SKILL.md. A direct review needs no
-dashboard, provider configuration or extra reviewer.
+In Antigravity or other clients select `gardner-review` or ask the client to
+read the trusted SKILL.md. A direct review needs no dashboard, provider
+configuration or extra reviewer.
 
 To prepare independent prompts from a project with Git and Python 3.10+,
-substitute its actual target branch. The default pair is Claude Code and Codex.
+substitute its actual target branch. The default pair is Antigravity Claude
+(`agy-claude`) and Codex (`codex`).
 
 ```sh
 packet="$HOME/.agents/skills/gardner-review/scripts/review_packet.py"

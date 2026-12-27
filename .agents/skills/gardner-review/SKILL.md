@@ -12,13 +12,13 @@ another reviewer from a review.
 
 For a request to prepare or coordinate independent reviews, use the
 [coordination guide](references/coordination.md). Available default reviewers
-include `claude`, `codex`, `agy-claude` (Antigravity Anthropic models such as
-`claude-opus-5-5-high`), `agy` (Antigravity Gemini models) and `opencode`. When
-eligible options are available, consider using a different harness-model
-combination (for example `agy-claude` paired with `codex` or `agy`) on
-successive review iterations of the same change set rather than repeating the
-same pair. A direct review needs only the supplied code or checkout. No extra
-client, dashboard or repository installation is required.
+include `agy-claude` (Antigravity Anthropic models such as
+`claude-opus-5-5-high`), `codex`, `agy` (Antigravity Gemini models) and
+`opencode`. When eligible options are available, consider using a different
+harness-model combination (for example `agy-claude` paired with `codex` or
+`agy`) on successive review iterations of the same change set rather than
+repeating the same pair. A direct review needs only the supplied code or
+checkout. No extra client, dashboard or repository installation is required.
 
 ## Establish the scope
 

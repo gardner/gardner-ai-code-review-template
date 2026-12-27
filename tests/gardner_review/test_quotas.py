@@ -155,12 +155,12 @@ class Meter(unittest.TestCase):
     def test_ranked_entries_preserve_pace_order_and_pick_top_model_per_reviewer(self):
         self.assertEqual(
             quotas.eligible(self.snapshot, NOW),
-            ("agy-claude", "codex", "claude", "agy", "opencode"),
+            ("agy-claude", "codex", "agy", "opencode"),
         )
         picks = {rec.reviewer: rec for rec in quotas.ranked(self.snapshot, NOW)}
         self.assertEqual(picks["agy-claude"].cli, "agy")
         self.assertEqual(picks["agy-claude"].model, "claude-opus-5-5-high")
-        self.assertEqual(picks["claude"].model, "fable")
+        self.assertNotIn("claude", picks)
         self.assertEqual(picks["agy"].model, "gemini-4-neon-high")
         self.assertEqual(picks["opencode"].model, "alibaba-token-plan/qwen4-max")
 
@@ -243,12 +243,21 @@ class Meter(unittest.TestCase):
         self.assertEqual(picks[0].reviewer, "agy-claude")
         self.assertEqual(picks[0].model, "claude-sonnet-5-5-high")
 
-    def test_pending_providers_are_skipped(self):
+    def test_pending_providers_are_skipped_while_cancelled_claude_pending_does_not_block(self):
         self.snapshot["pending"] = ["claude", "alibaba"]
         self.assertEqual(
             quotas.eligible(self.snapshot, NOW),
             ("agy-claude", "codex", "agy"),
         )
+        only_claude_pending = {**self.snapshot, "pending": ["claude"]}
+        with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
+            clock.time.return_value = NOW
+            clock.monotonic.return_value = 0
+            fetch.return_value = only_claude_pending
+            self.assertEqual(
+                quotas.available(), ("agy-claude", "codex", "agy", "opencode")
+            )
+            clock.sleep.assert_not_called()
 
     def test_malformed_rank_snapshots_fail_closed(self):
         bad_snapshots = [
@@ -342,9 +351,9 @@ class Meter(unittest.TestCase):
             entry("local-1m", "other", "local", "opus[1m]", 95.0),
             entry("claude-1m", "claude", "claude", "opus[1m]", 95.0),
             self.ranked[2],  # codex
-            self.ranked[3],  # claude-fable
+            self.ranked[3],  # claude-fable (unmapped legacy claude cli)
         ]
-        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex", "claude"))
+        self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex",))
 
     def test_slow_body_stops_at_the_overall_deadline(self):
         body = Mock()
@@ -485,10 +494,10 @@ class Meter(unittest.TestCase):
             clock.monotonic.side_effect = [0, 4.3, 4.8, 6, 10.9, 11]
             fetch.side_effect = [pending, TimeoutError, pending]
             self.assertEqual(
-                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+                quotas.available(), ("agy-claude", "agy", "opencode")
             )
             self.assertEqual(
-                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+                quotas.available(), ("agy-claude", "agy", "opencode")
             )
             self.assertEqual(fetch.call_count, 3)
 
@@ -515,10 +524,10 @@ class Meter(unittest.TestCase):
             clock.monotonic.side_effect = [0, 1, 2, 3, 9]
             fetch.side_effect = [pending, self.snapshot, pending]
             self.assertEqual(
-                quotas.available(), ("agy-claude", "codex", "claude", "agy", "opencode")
+                quotas.available(), ("agy-claude", "codex", "agy", "opencode")
             )
             self.assertEqual(
-                quotas.available(), ("agy-claude", "claude", "agy", "opencode")
+                quotas.available(), ("agy-claude", "agy", "opencode")
             )
             clock.sleep.assert_called_once()
 
@@ -636,12 +645,14 @@ class Routing(PacketFixture):
         return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env)
 
     def test_reassign_only_the_missing_question_when_balances_change(self):
-        roster = ["claude", "codex", "agy"]
-        with patch.object(quotas, "available", side_effect=[("codex", "agy"), ("claude", "codex")]):
+        roster = ["agy-claude", "codex", "agy"]
+        with patch.object(
+            quotas, "available", side_effect=[("codex", "agy"), ("agy-claude", "codex")]
+        ):
             first = packet.assignments("behavior", roster, 0, None, True)
             second = packet.assignments("failures", roster, 0, first[0][1], True)
             self.assertEqual(first, [("behavior", "codex")])
-            self.assertEqual(second, [("failures", "claude")])
+            self.assertEqual(second, [("failures", "agy-claude")])
 
     def test_required_meter_cannot_fall_back_or_be_enabled_by_candidate(self):
         self.env["HOME"] = str(self.repo)
@@ -651,7 +662,7 @@ class Routing(PacketFixture):
         self.assertIn("Assignment for", self.packet())
         self.assertIn("Meter", self.packet("--meter", success=False))
         self.assertIn("Meter", self.require_meter())
-        self.packet("pair", "--paired-with", "claude", success=False)
+        self.packet("pair", "--paired-with", "agy-claude", success=False)
 
     def require_meter(self):
         target = self.git("rev-parse", "HEAD")

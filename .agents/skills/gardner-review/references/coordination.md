@@ -27,12 +27,13 @@ sharing it. Omit credentials, private records and unapproved code.
 
 - Give **behavior** to one reviewer and **failures** to the other. Keep
   findings separate until both return.
-- The default order is Claude Code (`claude`), Codex (`codex`), Antigravity
-  Claude (`agy-claude`), Antigravity Gemini (`agy`) and OpenCode (`opencode`).
+- The default order is Antigravity Claude (`agy-claude`), Codex (`codex`),
+  Antigravity Gemini (`agy`) and OpenCode (`opencode`).
   Use `--reviewers copilot-cli,cursor-agent` or another ordered list to override
   `GARDNER_REVIEWERS`. Labels are for manual handoff. Pairs enforce model-family
-  independence: `claude` and `agy-claude` share the Claude family and will not
-  be paired together, while `agy` (Gemini) and `agy-claude` (Claude) may pair.
+  independence: `agy` (Gemini) and `agy-claude` (Claude) belong to different
+  model families and may pair (while `claude` and `agy-claude` share the Claude
+  family and will not be paired together).
   One label permits two sessions of the same client only if the project allows
   it and Meter is off.
 - Use `--round N` to rotate reviewers across PRs. On successive review or
@@ -65,13 +66,13 @@ address in Git.
 
 Meter requires **at least 10% left in every applicable window** and ranks
 eligible CLI/model pools by **pace** ("use it or lose it", prioritizing quota
-ahead of its reset window). It covers Claude Code (`claude`), Codex (`codex`),
-Antigravity's `Claude + GPT` Anthropic pool (`agy-claude`), Antigravity's
-`Gemini` pool (`agy`) and OpenCode (`opencode`), printing the recommended CLI
-and model for each assignment. Confirm the actual model and billing route
-manually. Keep personal plans interactive. Unmapped clients, failed, missing,
-pending, expired and stale readings are ineligible. A pair requires two eligible
-reviewers from different model families.
+ahead of its reset window). It covers Antigravity's `Claude + GPT` Anthropic
+pool (`agy-claude`), Codex (`codex`), Antigravity's `Gemini` pool (`agy`) and
+OpenCode (`opencode`), printing the recommended CLI and model for each
+assignment. Confirm the actual model and billing route manually. Keep personal
+plans interactive. Unmapped clients, failed, missing, pending, expired and
+stale readings are ineligible. A pair requires two eligible reviewers from
+different model families.
 
 Meter checks **fail closed**: if Meter is unavailable, errors, or leaves fewer
 than two eligible reviewers from different model families, stop—never silently
@@ -80,8 +81,8 @@ which coding agents and models to use** (or whether to wait and retry). A
 required check that cannot run leaves a gap.
 
 For a delayed launch, check again with
-`python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `claude`,
-`agy`, `opencode`) using the actual client. Retain completed work and reassign
+`python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `agy`,
+`opencode`) using the actual client. Retain completed work and reassign
 only the outstanding question, e.g. `failures --paired-with agy-claude` when
 `agy-claude` already covered behavior.
 
