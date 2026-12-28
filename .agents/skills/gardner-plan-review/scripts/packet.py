@@ -12,7 +12,7 @@ QUESTIONS = {
         "Where can this fail in practice? Trace a concrete edge case, interruption "
         "or handoff. Check what prevents it, what merely detects it and how to recover."
     ),
-    "claude": (
+    "agy-claude": (
         "Does this address the stated need at a reasonable cost? Compare with the "
         "smallest credible alternative within the constraints. How would we know it helped?"
     ),
@@ -69,7 +69,13 @@ def main():
         packets = render(args.problem, args.files, args.decision)
         if args.check:
             for client, expected in packets.items():
-                if (args.check / client / "packet.txt").read_bytes() != expected:
+                packet = args.check / client / "packet.txt"
+                if not packet.is_file():
+                    parser.error(
+                        f"{client} packet is missing; re-prepare the packets "
+                        "with the current helper"
+                    )
+                if packet.read_bytes() != expected:
                     parser.error(f"{client} packet differs from the current inputs")
             return
         root = Path(tempfile.mkdtemp(prefix="plan-review-"))

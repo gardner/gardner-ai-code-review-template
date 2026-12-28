@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL_DOC = ROOT / ".agents/skills/gardner-plan-review/SKILL.md"
+CLIENTS_DOC = ROOT / ".agents/skills/gardner-plan-review/references/clients.md"
 SCRIPT = ROOT / ".agents/skills/gardner-plan-review/scripts/packet.py"
 
 
@@ -49,7 +50,7 @@ class PlanPacket(unittest.TestCase):
         folder = self.prepare(self.path, other)
         self.assertEqual(folder.stat().st_mode & 0o077, 0)
         questions, sources = set(), set()
-        for client in ("agy", "claude", "codex"):
+        for client in ("agy", "agy-claude", "codex"):
             packet = folder / client / "packet.txt"
             self.assertEqual(packet.stat().st_mode & 0o377, 0)
             prompt, text = packet.read_text().split("BEGIN P1 ", 1)
@@ -137,6 +138,21 @@ class PlanPacket(unittest.TestCase):
             os.close(write_fd)
         self.assertNotEqual(result.returncode, 0)
         self.assertCountEqual(self.root.iterdir(), [self.path, self.problem])
+
+    def test_legacy_claude_packet_check_names_the_recovery(self):
+        folder = self.prepare(self.path)
+        (folder / "agy-claude").rename(folder / "claude")
+        result = self.packet(self.path, check=folder)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("re-prepare", result.stderr)
+
+    def test_claude_pass_uses_antigravity_not_claude_code(self):
+        text = CLIENTS_DOC.read_text(encoding="utf-8")
+        self.assertIn("agy --model claude-opus-5-5-high", text)
+        self.assertIn('cd "${review:?}/agy-claude"', text)
+        self.assertIn('> "${review:?}/agy-claude.json"', text)
+        self.assertEqual(text.count("Read only ./packet.txt with the file reader"), 2)
+        self.assertNotIn("claude --model", text)
 
     def test_skill_marks_claude_and_openai_ml_insights_as_suspect(self):
         text = SKILL_DOC.read_text(encoding="utf-8")

@@ -25,7 +25,7 @@ would look like. Label unknowns. If the need is unclear, ask the user
 before sending anything. A decision question alone is insufficient.
 
 For a fresh three-way review, split the questions across recovery
-and failure modes (agy), scope and measurable value (Claude), and end-to-end
+and failure modes (agy), scope and measurable value (agy-claude), and end-to-end
 feasibility and acceptance criteria (Codex).
 
 1. Check project rules, approved accounts, quota requirements and permission

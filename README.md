@@ -13,11 +13,11 @@ Keep each project's acceptance criteria, checks, data handling and CI in that pr
 
 Use a trusted checkout and [Skillshare](https://github.com/runkids/skillshare).
 If Skillshare is already configured, keep its settings. For a first installation,
-the following sets up the shared agent directory and Claude without importing
-existing skills.
+the following sets up the shared agent directory without importing existing
+skills.
 
 ```sh
-skillshare init --targets universal,claude --mode merge --no-copy --no-skill --no-git
+skillshare init --targets universal --mode merge --no-copy --no-skill --no-git
 ```
 
 From the root of this repository, link each skill you want once.
@@ -39,7 +39,8 @@ Skillshare, use the trusted skill folder directly.
 
 For example, ask `$gardner-plan-review Review docs/PROBLEM.md and plan.md with agy
 Carbon, Claude Opus and Codex. Reconcile their findings and incorporate the
-accepted changes into both drafts.` Use `/gardner-plan-review` in Claude Code.
+accepted changes into both drafts.` In Antigravity or other clients select
+`gardner-plan-review`.
 
 Every reviewer gets the same problem statement. If there is no separate
 document, the coordinator can draft it from the request or plan.
