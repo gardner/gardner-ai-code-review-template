@@ -84,7 +84,10 @@ For a delayed launch, check again with
 `python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `agy`,
 `opencode`) using the actual client. Retain completed work and reassign
 only the outstanding question, e.g. `failures --paired-with agy-claude` when
-`agy-claude` already covered behavior.
+`agy-claude` already covered behavior. If the completed pass used the legacy
+`claude` client before its removal, include `claude` explicitly in
+`--reviewers` for the follow-up so its pairing still resolves, and check its
+quota manually: `review_quotas.py` no longer covers it.
 
 ## Reconcile and follow up
 

@@ -1,6 +1,7 @@
 """Check the shared packet helper with synthetic data and no network access."""
 
 import io
+import itertools
 import sys
 import unittest
 from http.client import HTTPResponse
@@ -252,12 +253,35 @@ class Meter(unittest.TestCase):
         only_claude_pending = {**self.snapshot, "pending": ["claude"]}
         with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
             clock.time.return_value = NOW
-            clock.monotonic.return_value = 0
+            clock.monotonic.side_effect = itertools.count()
             fetch.return_value = only_claude_pending
             self.assertEqual(
                 quotas.available(), ("agy-claude", "codex", "agy", "opencode")
             )
             clock.sleep.assert_not_called()
+
+    def test_reviewer_rosters_exclude_claude_code(self):
+        self.assertEqual(quotas.REVIEWERS, ("agy-claude", "codex", "agy", "opencode"))
+        self.assertEqual(
+            quotas.WATCHED_PROVIDERS, frozenset({"codex", "alibaba", "agy", "zai"})
+        )
+
+    def test_malformed_legacy_claude_rows_do_not_disable_healthy_reviewers(self):
+        legacy = self.ranked[3]
+        variants = [
+            {**legacy, "left": None},
+            {**legacy, "pace": "bad"},
+            {**legacy, "reset": "bad"},
+            {**legacy, "windows": []},
+            {**legacy, "windows": [window("Weekly", None)]},
+        ]
+        for bad in variants:
+            snapshot = {**self.snapshot, "ranked": [bad, *self.ranked]}
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    quotas.eligible(snapshot, NOW),
+                    ("agy-claude", "codex", "agy", "opencode"),
+                )
 
     def test_malformed_rank_snapshots_fail_closed(self):
         bad_snapshots = [

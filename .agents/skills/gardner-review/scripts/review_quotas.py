@@ -313,6 +313,11 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
             or "\r" in pool
         ):
             raise ValueError("Invalid Meter snapshot")
+        reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
+        if reviewer is None:
+            continue
+        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
+            continue
         left = _valid_percent(item.get("left"))
         reset = _valid_reset(item.get("reset"))
         pace = _valid_pace(item.get("pace"))
@@ -332,11 +337,6 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
             min_left = min(min_left, w_left)
             if w_left < MIN_LEFT or (w_reset is not None and w_reset <= now):
                 windows_ok = False
-        reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
-        if reviewer is None:
-            continue
-        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
-            continue
         if (
             not windows_ok
             or raw_provider in pending
