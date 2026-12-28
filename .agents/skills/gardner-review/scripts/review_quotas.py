@@ -24,8 +24,8 @@ FETCH_TIMEOUT = 2
 POLL_SECONDS = 5
 RANK_BY = "pace"
 RANK_MODES = ("pace", "quota", "tier")
-REVIEWERS = ("claude", "codex", "agy-claude", "agy", "opencode")
-WATCHED_PROVIDERS = frozenset({"claude", "codex", "alibaba", "agy", "zai"})
+REVIEWERS = ("agy-claude", "codex", "agy", "opencode")
+WATCHED_PROVIDERS = frozenset({"codex", "alibaba", "agy", "zai"})
 SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]*")
 
 
@@ -266,8 +266,6 @@ def _reviewer_for(cli: str, provider: str, model: str, pool: str | None) -> str 
         if pool_key == "gemini":
             return "agy"
         return None
-    if cli == "claude" and provider == "claude":
-        return "claude"
     if cli == "codex" and provider == "codex":
         return "codex"
     if cli == "opencode" and provider in ("alibaba", "zai"):
@@ -315,6 +313,11 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
             or "\r" in pool
         ):
             raise ValueError("Invalid Meter snapshot")
+        reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
+        if reviewer is None:
+            continue
+        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
+            continue
         left = _valid_percent(item.get("left"))
         reset = _valid_reset(item.get("reset"))
         pace = _valid_pace(item.get("pace"))
@@ -334,11 +337,6 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
             min_left = min(min_left, w_left)
             if w_left < MIN_LEFT or (w_reset is not None and w_reset <= now):
                 windows_ok = False
-        reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
-        if reviewer is None:
-            continue
-        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
-            continue
         if (
             not windows_ok
             or raw_provider in pending

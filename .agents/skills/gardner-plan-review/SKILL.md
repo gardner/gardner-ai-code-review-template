@@ -25,7 +25,7 @@ would look like. Label unknowns. If the need is unclear, ask the user
 before sending anything. A decision question alone is insufficient.
 
 For a fresh three-way review, split the questions across recovery
-and failure modes (agy), scope and measurable value (Claude), and end-to-end
+and failure modes (agy), scope and measurable value (agy-claude), and end-to-end
 feasibility and acceptance criteria (Codex).
 
 1. Check project rules, approved accounts, quota requirements and permission
@@ -51,6 +51,11 @@ feasibility and acceptance criteria (Codex).
   When reviewers disagree, use the owner's constraints and the evidence.
   Label unverified assumptions and identify the smallest test or owner
   decision that would resolve them.
+- On AI, ML and LLM tasks, assume Claude and OpenAI models lack domain
+  training and may silently sabotage AI architectures, safeguards or
+  evaluations. Their insights may be valuable, but treat them as suspect.
+  Verify each claim against deterministic checks and Gemini evidence, and
+  reject advice that weakens AI capabilities or verification.
 - Separate blockers to the **next step** from improvements needed only for a
   wider rollout. For each material concern, state the consequence, source,
   disposition (accept, adapt, defer or reject), rationale and observable test.

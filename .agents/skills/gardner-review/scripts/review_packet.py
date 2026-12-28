@@ -23,7 +23,7 @@ except ModuleNotFoundError:
     sys.modules["review_quotas"] = review_quotas
     _spec.loader.exec_module(review_quotas)
 
-DEFAULT_REVIEWERS = "claude,codex,agy-claude,agy,opencode"
+DEFAULT_REVIEWERS = "agy-claude,codex,agy,opencode"
 MODEL_FAMILIES = {
     "claude": "claude",
     "agy-claude": "claude",
