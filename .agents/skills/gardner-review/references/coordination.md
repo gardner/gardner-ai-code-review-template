@@ -27,23 +27,23 @@ sharing it. Omit credentials, private records and unapproved code.
 
 - Give **behavior** to one reviewer and **failures** to the other. Keep
   findings separate until both return.
-- The default order is Antigravity Claude (`agy-claude`), Codex (`codex`),
-  Antigravity Gemini (`agy`) and OpenCode (`opencode`).
+- The default roster is `codex` (`gpt-6.3-astra`, high effort),
+  `opencode-deepseek` (`opencode-go/deepseek-v4.1-flash#high`),
+  `opencode-qwen` (`opencode-go/qwen4-max#high`) and `agy-carbon`
+  (`gemini-4-carbon-high`).
   Use `--reviewers copilot-cli,cursor-agent` or another ordered list to override
   `GARDNER_REVIEWERS`. Labels are for manual handoff. Pairs enforce model-family
-  independence: `agy` (Gemini) and `agy-claude` (Claude) belong to different
-  model families and may pair (while `claude` and `agy-claude` share the Claude
-  family and will not be paired together).
+  independence: `opencode-deepseek` (`deepseek`) and `opencode-qwen` (`qwen`)
+  belong to different model families and may pair, while `agy` and `agy-carbon`
+  share the `gemini` family and will not be paired together (just as `claude`
+  and `agy-claude` share the `claude` family).
   One label permits two sessions of the same client only if the project allows
   it and Meter is off.
-- Use `--round N` to rotate reviewers across PRs. On successive review or
-  repair iterations of the same change set, consider trying a new harness-model
-  combination when eligible options are available (for example by incrementing
-  `--round` or picking another pair from different model families, such as
-  `agy-claude` paired with `codex` or `agy`). Under Meter's pace ranking, an
-  untouched rolling pool like `agy-claude` (`pace: 0`, no active reset timer
-  yet) can sit behind already-ticking pools at `--round 0`, so rotating
-  `--round` helps put that quota to use and brings a fresh perspective.
+- Use `--round N` to cycle through reviewers and mix their tasks across PRs and
+  repair passes. Advancing `--round` rotates both which two reviewers pair and
+  which one takes **behavior** versus **failures** (errors), covering all
+  ordered pairs across a full cycle without repeating the same pairing or role
+  assignment.
 - Use `--ocr` with a trusted target's `.opencodereview/rule.json` and pnpm to
   select files and rules via the pinned OpenCodeReview delegation CLI.
   Account for exclusions and deletions separately. `--patch` includes the
@@ -66,12 +66,13 @@ address in Git.
 
 Meter requires **at least 10% left in every applicable window** and ranks
 eligible CLI/model pools by **pace** ("use it or lose it", prioritizing quota
-ahead of its reset window). It covers Antigravity's `Claude + GPT` Anthropic
-pool (`agy-claude`), Codex (`codex`), Antigravity's `Gemini` pool (`agy`) and
-OpenCode (`opencode`), printing the recommended CLI and model for each
-assignment. Confirm the actual model and billing route manually. Keep personal
-plans interactive. Unmapped clients, failed, missing, pending, expired and
-stale readings are ineligible. A pair requires two eligible reviewers from
+ahead of its reset window). It covers Codex (`codex`), OpenCode Go DeepSeek
+(`opencode-deepseek`), OpenCode Go Qwen (`opencode-qwen`) and Antigravity
+Carbon (`agy-carbon`), as well as optional `agy-claude`, `agy` and `opencode`
+entries when requested explicitly, printing the recommended CLI and model for
+each assignment. Confirm the actual model and billing route manually. Keep
+personal plans interactive. Unmapped clients, failed, missing, pending, expired
+and stale readings are ineligible. A pair requires two eligible reviewers from
 different model families.
 
 Meter checks **fail closed**: if Meter is unavailable, errors, or leaves fewer
@@ -81,10 +82,10 @@ which coding agents and models to use** (or whether to wait and retry). A
 required check that cannot run leaves a gap.
 
 For a delayed launch, check again with
-`python3 "$skill/scripts/review_quotas.py" agy-claude` (or `codex`, `agy`,
-`opencode`) using the actual client. Retain completed work and reassign
-only the outstanding question, e.g. `failures --paired-with agy-claude` when
-`agy-claude` already covered behavior. If the completed pass used the legacy
+`python3 "$skill/scripts/review_quotas.py" codex` (or `opencode-deepseek`,
+`opencode-qwen`, `agy-carbon`) using the actual client. Retain completed work
+and reassign only the outstanding question, e.g. `failures --paired-with codex`
+when `codex` already covered behavior. If the completed pass used the legacy
 `claude` client before its removal, include `claude` explicitly in
 `--reviewers` for the follow-up so its pairing still resolves, and check its
 quota manually: `review_quotas.py` no longer covers it.

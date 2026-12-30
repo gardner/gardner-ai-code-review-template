@@ -83,6 +83,35 @@ class Meter(unittest.TestCase):
                 ],
             ),
             entry(
+                "opencode-go-qwen4-max",
+                "opencode",
+                "opencode",
+                "opencode-go/qwen4-max#high",
+                99.0,
+                pace=12.0,
+                reset=NOW + 180,
+                windows=[
+                    window("5-hour", 99.0, NOW + 30),
+                    window("Weekly", 100.0, NOW + 180),
+                    window("Monthly", 100.0, NOW + 500),
+                ],
+            ),
+            entry(
+                "opencode-go-deepseek-v4.1-flash",
+                "opencode",
+                "opencode",
+                "opencode-go/deepseek-v4.1-flash#high",
+                99.0,
+                tier="standard",
+                pace=12.0,
+                reset=NOW + 180,
+                windows=[
+                    window("5-hour", 99.0, NOW + 30),
+                    window("Weekly", 100.0, NOW + 180),
+                    window("Monthly", 100.0, NOW + 500),
+                ],
+            ),
+            entry(
                 "codex-gpt-6.3-astra",
                 "codex",
                 "codex",
@@ -135,6 +164,21 @@ class Meter(unittest.TestCase):
                 ],
             ),
             entry(
+                "agy-carbon",
+                "agy",
+                "agy",
+                "gemini-4-carbon-high",
+                80.0,
+                pool="Gemini",
+                tier="high",
+                pace=-10.0,
+                reset=NOW + 120,
+                windows=[
+                    window("Gemini · Weekly", 80.0, NOW + 120),
+                    window("Gemini · 5-hour", 85.0, NOW + 30),
+                ],
+            ),
+            entry(
                 "opencode-qwen4-max",
                 "opencode",
                 "alibaba",
@@ -156,13 +200,24 @@ class Meter(unittest.TestCase):
     def test_ranked_entries_preserve_pace_order_and_pick_top_model_per_reviewer(self):
         self.assertEqual(
             quotas.eligible(self.snapshot, NOW),
-            ("agy-claude", "codex", "agy", "opencode"),
+            (
+                "agy-claude",
+                "opencode-qwen",
+                "opencode-deepseek",
+                "codex",
+                "agy",
+                "agy-carbon",
+                "opencode",
+            ),
         )
         picks = {rec.reviewer: rec for rec in quotas.ranked(self.snapshot, NOW)}
         self.assertEqual(picks["agy-claude"].cli, "agy")
         self.assertEqual(picks["agy-claude"].model, "claude-opus-5-5-high")
         self.assertNotIn("claude", picks)
+        self.assertEqual(picks["opencode-qwen"].model, "opencode-go/qwen4-max#high")
+        self.assertEqual(picks["opencode-deepseek"].model, "opencode-go/deepseek-v4.1-flash#high")
         self.assertEqual(picks["agy"].model, "gemini-4-neon-high")
+        self.assertEqual(picks["agy-carbon"].model, "gemini-4-carbon-high")
         self.assertEqual(picks["opencode"].model, "alibaba-token-plan/qwen4-max")
 
     def test_every_applicable_window_must_reach_ten_percent_and_be_unexpired(self):
@@ -245,10 +300,10 @@ class Meter(unittest.TestCase):
         self.assertEqual(picks[0].model, "claude-sonnet-5-5-high")
 
     def test_pending_providers_are_skipped_while_cancelled_claude_pending_does_not_block(self):
-        self.snapshot["pending"] = ["claude", "alibaba"]
+        self.snapshot["pending"] = ["claude", "alibaba", "opencode"]
         self.assertEqual(
             quotas.eligible(self.snapshot, NOW),
-            ("agy-claude", "codex", "agy"),
+            ("agy-claude", "codex", "agy", "agy-carbon"),
         )
         only_claude_pending = {**self.snapshot, "pending": ["claude"]}
         with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
@@ -256,18 +311,31 @@ class Meter(unittest.TestCase):
             clock.monotonic.side_effect = itertools.count()
             fetch.return_value = only_claude_pending
             self.assertEqual(
-                quotas.available(), ("agy-claude", "codex", "agy", "opencode")
+                quotas.available(),
+                (
+                    "agy-claude",
+                    "opencode-qwen",
+                    "opencode-deepseek",
+                    "codex",
+                    "agy",
+                    "agy-carbon",
+                    "opencode",
+                ),
             )
             clock.sleep.assert_not_called()
 
     def test_reviewer_rosters_exclude_claude_code(self):
-        self.assertEqual(quotas.REVIEWERS, ("agy-claude", "codex", "agy", "opencode"))
         self.assertEqual(
-            quotas.WATCHED_PROVIDERS, frozenset({"codex", "alibaba", "agy", "zai"})
+            quotas.REVIEWERS,
+            ("codex", "opencode-deepseek", "opencode-qwen", "agy-carbon"),
+        )
+        self.assertEqual(
+            quotas.WATCHED_PROVIDERS,
+            frozenset({"codex", "alibaba", "agy", "zai", "opencode"}),
         )
 
     def test_malformed_legacy_claude_rows_do_not_disable_healthy_reviewers(self):
-        legacy = self.ranked[3]
+        legacy = self.ranked[5]
         variants = [
             {**legacy, "left": None},
             {**legacy, "pace": "bad"},
@@ -280,7 +348,15 @@ class Meter(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(
                     quotas.eligible(snapshot, NOW),
-                    ("agy-claude", "codex", "agy", "opencode"),
+                    (
+                        "agy-claude",
+                        "opencode-qwen",
+                        "opencode-deepseek",
+                        "codex",
+                        "agy",
+                        "agy-carbon",
+                        "opencode",
+                    ),
                 )
 
     def test_malformed_rank_snapshots_fail_closed(self):
@@ -374,8 +450,8 @@ class Meter(unittest.TestCase):
             entry("ollama-qwen", "other", "ollama", "qwen3:30b", 95.0),
             entry("local-1m", "other", "local", "opus[1m]", 95.0),
             entry("claude-1m", "claude", "claude", "opus[1m]", 95.0),
-            self.ranked[2],  # codex
-            self.ranked[3],  # claude-fable (unmapped legacy claude cli)
+            self.ranked[4],  # codex
+            self.ranked[5],  # claude-fable (unmapped legacy claude cli)
         ]
         self.assertEqual(quotas.eligible(self.snapshot, NOW), ("codex",))
 
@@ -513,16 +589,20 @@ class Meter(unittest.TestCase):
 
     def test_retry_timeout_preserves_only_completed_sources(self):
         pending = {**self.snapshot, "pending": ["codex"]}
+        expected = (
+            "agy-claude",
+            "opencode-qwen",
+            "opencode-deepseek",
+            "agy",
+            "agy-carbon",
+            "opencode",
+        )
         with patch.object(quotas, "time") as clock, patch.object(quotas, "fetch") as fetch:
             clock.time.return_value = NOW
             clock.monotonic.side_effect = [0, 4.3, 4.8, 6, 10.9, 11]
             fetch.side_effect = [pending, TimeoutError, pending]
-            self.assertEqual(
-                quotas.available(), ("agy-claude", "agy", "opencode")
-            )
-            self.assertEqual(
-                quotas.available(), ("agy-claude", "agy", "opencode")
-            )
+            self.assertEqual(quotas.available(), expected)
+            self.assertEqual(quotas.available(), expected)
             self.assertEqual(fetch.call_count, 3)
 
     def test_fetch_limits_timeout_to_remaining_poll_budget(self):
@@ -548,10 +628,27 @@ class Meter(unittest.TestCase):
             clock.monotonic.side_effect = [0, 1, 2, 3, 9]
             fetch.side_effect = [pending, self.snapshot, pending]
             self.assertEqual(
-                quotas.available(), ("agy-claude", "codex", "agy", "opencode")
+                quotas.available(),
+                (
+                    "agy-claude",
+                    "opencode-qwen",
+                    "opencode-deepseek",
+                    "codex",
+                    "agy",
+                    "agy-carbon",
+                    "opencode",
+                ),
             )
             self.assertEqual(
-                quotas.available(), ("agy-claude", "agy", "opencode")
+                quotas.available(),
+                (
+                    "agy-claude",
+                    "opencode-qwen",
+                    "opencode-deepseek",
+                    "agy",
+                    "agy-carbon",
+                    "opencode",
+                ),
             )
             clock.sleep.assert_called_once()
 
@@ -634,9 +731,14 @@ class Routing(PacketFixture):
 
     def test_meter_pick_prints_recommended_model_in_packet_with_single_fetch(self):
         recs = (
-            quotas.Recommendation("agy-claude", "agy", "claude-opus-5-5-high", 100.0, 12.0, None),
+            quotas.Recommendation(
+                "opencode-qwen", "opencode", "opencode-go/qwen4-max#high", 99.0, 12.0, None
+            ),
             quotas.Recommendation("claude", "claude", "fable", 87.0, 10.0, NOW + 60),
             quotas.Recommendation("codex", "codex", "gpt-6.3-astra", 91.0, 5.0, NOW + 120),
+            quotas.Recommendation(
+                "agy-carbon", "agy", "gemini-4-carbon-high", 82.0, -5.0, NOW + 120
+            ),
         )
         args = packet.argparse.Namespace(
             role="pair",
@@ -657,8 +759,8 @@ class Routing(PacketFixture):
         ):
             output = packet.prepare(args)
         fetch_recs.assert_called_once_with()
-        self.assertIn("Assignment for agy-claude (behavior).", output)
-        self.assertIn("Meter pick: agy / claude-opus-5-5-high (100% left)", output)
+        self.assertIn("Assignment for opencode-qwen (behavior).", output)
+        self.assertIn("Meter pick: opencode / opencode-go/qwen4-max#high (99% left)", output)
         self.assertIn("Assignment for codex (failures).", output)
         self.assertIn("Meter pick: codex / gpt-6.3-astra (91% left)", output)
         self.assertNotIn("Assignment for claude", output)

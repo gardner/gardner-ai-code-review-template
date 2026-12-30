@@ -23,13 +23,16 @@ except ModuleNotFoundError:
     sys.modules["review_quotas"] = review_quotas
     _spec.loader.exec_module(review_quotas)
 
-DEFAULT_REVIEWERS = "agy-claude,codex,agy,opencode"
+DEFAULT_REVIEWERS = "codex,opencode-deepseek,opencode-qwen,agy-carbon"
 MODEL_FAMILIES = {
     "claude": "claude",
     "agy-claude": "claude",
     "agy": "gemini",
+    "agy-carbon": "gemini",
     "codex": "codex",
     "opencode": "opencode",
+    "opencode-deepseek": "deepseek",
+    "opencode-qwen": "qwen",
 }
 TASKS = {
     "behavior": "Trace the acceptance criteria across callers and user-visible outcomes.",
@@ -156,6 +159,11 @@ def _pick(reviewers: list[str], start: int, excluded_family: str | None) -> str:
     raise ValueError("No eligible reviewer. Leave the review incomplete and retry later.")
 
 
+def _pair_step(count: int, turn: int) -> int:
+    """Advance the partner offset after each full pass so every ordered pair occurs."""
+    return 1 if count <= 2 else 1 + ((turn // count) % (count - 1))
+
+
 def assignments(
     role: str,
     reviewers: list[str],
@@ -184,10 +192,11 @@ def assignments(
     if role == "pair":
         first_index = turn % len(reviewers)
         first = reviewers[first_index]
+        step = _pair_step(len(reviewers), turn)
         second = (
             first
             if len(reviewers) == 1
-            else _pick(reviewers, (first_index + 1) % len(reviewers), family(first))
+            else _pick(reviewers, (first_index + step) % len(reviewers), family(first))
         )
         return [("behavior", first), ("failures", second)]
     if paired_with is not None:
@@ -197,12 +206,14 @@ def assignments(
         first_index = turn % len(reviewers)
         if role == "failures":
             first = reviewers[first_index]
-            return [(role, _pick(reviewers, (first_index + 1) % len(reviewers), family(first)))]
+            step = _pair_step(len(reviewers), turn)
+            return [(role, _pick(reviewers, (first_index + step) % len(reviewers), family(first)))]
         return [(role, reviewers[first_index])]
     if role == "failures" and len(reviewers) > 1:
         first_index = turn % len(reviewers)
         first = reviewers[first_index]
-        return [(role, _pick(reviewers, (first_index + 1) % len(reviewers), family(first)))]
+        step = _pair_step(len(reviewers), turn)
+        return [(role, _pick(reviewers, (first_index + step) % len(reviewers), family(first)))]
     index = (list(TASKS).index(role) + turn) % len(reviewers)
     return [(role, reviewers[index])]
 

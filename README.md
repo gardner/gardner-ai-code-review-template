@@ -56,8 +56,10 @@ read the trusted SKILL.md. A direct review needs no dashboard, provider
 configuration or extra reviewer.
 
 To prepare independent prompts from a project with Git and Python 3.10+,
-substitute its actual target branch. The default pair is Antigravity Claude
-(`agy-claude`) and Codex (`codex`).
+substitute its actual target branch. The default roster cycles through Codex
+(`codex`), OpenCode Go DeepSeek (`opencode-deepseek`), OpenCode Go Qwen
+(`opencode-qwen`) and Antigravity Carbon (`agy-carbon`), mixing behavior and
+failure-path assignments across `--round` values.
 
 ```sh
 packet="$HOME/.agents/skills/gardner-review/scripts/review_packet.py"
