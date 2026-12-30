@@ -34,7 +34,7 @@ class PacketTests(PacketFixture):
         self.write("REVIEW.md", "Working policy")
         self.write("untracked.txt", "Ignore me")
         output = self.packet()
-        for value in ("behavior", "failures", "agy-claude", "codex"):
+        for value in ("behavior", "failures", "codex", "opencode-deepseek"):
             self.assertIn(value, output)
         self.assertEqual(output.count(f"{self.base}..{self.head}"), 2)
         self.assertEqual(output.count("Approved project rule"), 2)
@@ -102,7 +102,7 @@ class PacketTests(PacketFixture):
         self.assertIn(json.dumps(strange), output)
 
     def test_one_of_each_reviewer_per_round(self):
-        expected_roster = ("agy-claude", "codex", "agy", "opencode")
+        expected_roster = ("codex", "opencode-deepseek", "opencode-qwen", "agy-carbon")
         for turn in range(len(expected_roster)):
             first_lines = [
                 self.packet(
@@ -120,6 +120,32 @@ class PacketTests(PacketFixture):
             for tool in assigned:
                 self.assertIn(tool, expected_roster)
 
+    def test_pair_cycles_through_all_ordered_pairs_across_rounds(self):
+        roster = ("codex", "opencode-deepseek", "opencode-qwen", "agy-carbon")
+        pairs = []
+        for turn in range(len(roster) * (len(roster) - 1)):
+            output = self.packet("pair", "--round", str(turn))
+            lines = [line for line in output.splitlines() if line.startswith("Assignment for ")]
+            behavior = lines[0].split("Assignment for ", 1)[1].split(" (", 1)[0]
+            failures = lines[1].split("Assignment for ", 1)[1].split(" (", 1)[0]
+            self.assertNotEqual(behavior, failures)
+            # Separate behavior/failures invocations match pair for the same round.
+            self.assertTrue(
+                self.packet("behavior", "--round", str(turn)).startswith(
+                    f"Assignment for {behavior} (behavior)."
+                )
+            )
+            self.assertTrue(
+                self.packet("failures", "--round", str(turn)).startswith(
+                    f"Assignment for {failures} (failures)."
+                )
+            )
+            pairs.append((behavior, failures))
+        self.assertEqual(len(set(pairs)), 12)
+        for reviewer in roster:
+            self.assertEqual(sum(1 for b, _ in pairs if b == reviewer), 3)
+            self.assertEqual(sum(1 for _, f in pairs if f == reviewer), 3)
+
     def test_offline_pair_prevents_same_model_family_and_allows_agy_with_agy_claude(self):
         self.packet("--reviewers", "claude,agy-claude", success=False)
         self.packet(
@@ -134,6 +160,10 @@ class PacketTests(PacketFixture):
         agy_pair = self.packet("--reviewers", "agy,agy-claude")
         self.assertIn("for agy (behavior)", agy_pair)
         self.assertIn("for agy-claude (failures)", agy_pair)
+        self.packet("--reviewers", "agy,agy-carbon", success=False)
+        opencode_pair = self.packet("--reviewers", "opencode-deepseek,opencode-qwen")
+        self.assertIn("for opencode-deepseek (behavior)", opencode_pair)
+        self.assertIn("for opencode-qwen (failures)", opencode_pair)
         single = self.packet("--reviewers", "agy-claude")
         self.assertIn("for agy-claude (behavior)", single)
         self.assertIn("for agy-claude (failures)", single)
@@ -185,8 +215,8 @@ else:
             output = self.packet("--reviewers", clients)
             self.assertEqual(
                 output,
-                expected.replace("for agy-claude (behavior)", f"for {first} (behavior)").replace(
-                    "for codex (failures)", f"for {second} (failures)"
+                expected.replace("for codex (behavior)", f"for {first} (behavior)").replace(
+                    "for opencode-deepseek (failures)", f"for {second} (failures)"
                 ),
             )
 
@@ -235,4 +265,4 @@ else:
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Assignment for agy-claude (behavior).", result.stdout)
+        self.assertIn("Assignment for codex (behavior).", result.stdout)

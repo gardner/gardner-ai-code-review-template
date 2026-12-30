@@ -24,9 +24,11 @@ FETCH_TIMEOUT = 2
 POLL_SECONDS = 5
 RANK_BY = "pace"
 RANK_MODES = ("pace", "quota", "tier")
-REVIEWERS = ("agy-claude", "codex", "agy", "opencode")
-WATCHED_PROVIDERS = frozenset({"codex", "alibaba", "agy", "zai"})
+REVIEWERS = ("codex", "opencode-deepseek", "opencode-qwen", "agy-carbon")
+ALL_REVIEWERS = (*REVIEWERS, "agy-claude", "agy", "opencode")
+WATCHED_PROVIDERS = frozenset({"codex", "alibaba", "agy", "zai", "opencode"})
 SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]*")
+SAFE_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:#-]*")
 
 
 class Recommendation(NamedTuple):
@@ -257,19 +259,27 @@ def _valid_pace(value: object) -> float | None:
 
 
 def _reviewer_for(cli: str, provider: str, model: str, pool: str | None) -> str | None:
+    model_key = model.casefold()
     if cli == "agy" and provider == "agy":
         if pool is None:
             return None
         pool_key = pool.casefold()
-        if pool_key == "claude + gpt" and "claude" in model.casefold():
+        if pool_key == "claude + gpt" and "claude" in model_key:
             return "agy-claude"
         if pool_key == "gemini":
-            return "agy"
+            return "agy-carbon" if "carbon" in model_key else "agy"
         return None
     if cli == "codex" and provider == "codex":
         return "codex"
-    if cli == "opencode" and provider in ("alibaba", "zai"):
-        return "opencode"
+    if cli == "opencode":
+        if provider == "opencode":
+            if "deepseek" in model_key:
+                return "opencode-deepseek"
+            if "qwen" in model_key:
+                return "opencode-qwen"
+            return "opencode"
+        if provider in ("alibaba", "zai"):
+            return "opencode"
     return None
 
 
@@ -316,7 +326,11 @@ def ranked(snapshot: dict[str, object], now: int) -> tuple[Recommendation, ...]:
         reviewer = _reviewer_for(raw_cli, raw_provider, raw_model, pool)
         if reviewer is None:
             continue
-        if not all(SAFE_TOKEN_RE.fullmatch(v) for v in (raw_cli, raw_provider, raw_model)):
+        if (
+            not SAFE_TOKEN_RE.fullmatch(raw_cli)
+            or not SAFE_TOKEN_RE.fullmatch(raw_provider)
+            or not SAFE_MODEL_RE.fullmatch(raw_model)
+        ):
             continue
         left = _valid_percent(item.get("left"))
         reset = _valid_reset(item.get("reset"))
@@ -395,7 +409,7 @@ def available() -> tuple[str, ...]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check one reviewer's current quota.")
-    parser.add_argument("reviewer", choices=REVIEWERS)
+    parser.add_argument("reviewer", choices=ALL_REVIEWERS)
     args = parser.parse_args()
     try:
         picks = {rec.reviewer: rec for rec in available_recommendations()}
